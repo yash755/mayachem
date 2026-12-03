@@ -4882,20 +4882,97 @@ def register_cli(app: Flask) -> None:
 
     @app.route("/cash-ledger")
     def cash_ledger():
-        items = CashLedger.query.order_by(CashLedger.date.desc(), CashLedger.id.desc()).all()
-        total_received = sum(item.amount for item in items if item.transaction_type == 'Received')
-        total_used = sum(item.amount for item in items if item.transaction_type == 'Used')
-        running_balance = total_received - total_used
+        month_filter = (request.args.get("month") or "").strip()
+        type_filter = (request.args.get("type") or "").strip()
+        sort_order = (request.args.get("sort") or "desc").strip().lower()
+        if sort_order not in ("asc", "desc"):
+            sort_order = "desc"
+
+        all_items = CashLedger.query.all()
+        # True chronological order: oldest date first; within the same date, Received before Used, then entry order (id asc)
+        all_items.sort(key=lambda x: (x.date or date.min, 0 if x.transaction_type == 'Received' else 1, x.id))
+
+        total_received = round(sum((item.amount or 0.0) for item in all_items if item.transaction_type == 'Received'), 2)
+        total_used = round(sum((item.amount or 0.0) for item in all_items if item.transaction_type == 'Used'), 2)
+        running_balance = round(total_received - total_used, 2)
+
+        # Compute exact running balance after every transaction
+        bal = 0.0
+        item_balances = {}
+        for item in all_items:
+            if item.transaction_type == 'Received':
+                bal = round(bal + (item.amount or 0.0), 2)
+            else:
+                bal = round(bal - (item.amount or 0.0), 2)
+            item_balances[item.id] = bal
+
+        # Group chronologically by date with daily Opening / Received / Used / Closing summaries
+        from collections import OrderedDict
+        grouped = OrderedDict()
+        for item in all_items:
+            d = item.date
+            if d not in grouped:
+                grouped[d] = []
+            grouped[d].append(item)
+
+        date_groups = []
+        displayed_items = []
+        filtered_received = 0.0
+        filtered_used = 0.0
+
+        for d, day_items in grouped.items():
+            if month_filter and (not d or d.strftime("%Y-%m") != month_filter):
+                continue
+
+            day_rec = round(sum((x.amount or 0.0) for x in day_items if x.transaction_type == 'Received'), 2)
+            day_used = round(sum((x.amount or 0.0) for x in day_items if x.transaction_type == 'Used'), 2)
+            closing_bal = item_balances[day_items[-1].id]
+            opening_bal = round(closing_bal - day_rec + day_used, 2)
+
+            if type_filter in ("Received", "Used"):
+                visible_day_items = [x for x in day_items if x.transaction_type == type_filter]
+            else:
+                visible_day_items = day_items
+
+            if not visible_day_items:
+                continue
+
+            filtered_received = round(filtered_received + sum((x.amount or 0.0) for x in visible_day_items if x.transaction_type == 'Received'), 2)
+            filtered_used = round(filtered_used + sum((x.amount or 0.0) for x in visible_day_items if x.transaction_type == 'Used'), 2)
+
+            entries = [
+                {"item": x, "balance": item_balances[x.id]}
+                for x in visible_day_items
+            ]
+            date_groups.append({
+                "date": d,
+                "opening_balance": opening_bal,
+                "day_received": day_rec,
+                "day_used": day_used,
+                "closing_balance": closing_bal,
+                "entries": entries,
+            })
+            displayed_items.extend(visible_day_items)
+
+        if sort_order == "desc":
+            date_groups.reverse()
+
         clients = Client.query.filter_by(is_active=True).order_by(Client.name).all()
         categories = ExpenseCategory.query.order_by(ExpenseCategory.name).all()
         employees = Employee.query.order_by(Employee.name).all()
         today = datetime.now().strftime("%Y-%m-%d")
         return render_template(
             "cash_ledger.html",
-            ledger_items=items,
+            ledger_items=displayed_items,
+            date_groups=date_groups,
             running_balance=running_balance,
             total_received=total_received,
             total_used=total_used,
+            filtered_received=filtered_received,
+            filtered_used=filtered_used,
+            month_filter=month_filter,
+            type_filter=type_filter,
+            sort_order=sort_order,
             clients=clients,
             categories=categories,
             employees=employees,
