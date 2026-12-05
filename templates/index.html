@@ -292,10 +292,12 @@
       </div>
 
       <div class="col-6 col-md-2">
-        <small class="text-muted">Expense (Given)</small>
-        <h5 class="text-danger mb-0">
-          ₹ {{ current_data.expense }}
-        </h5>
+        <a href="{{ url_for('expense_analysis', month=current_data.ym) }}" class="text-decoration-none d-block" title="View Expense Analysis">
+          <small class="text-muted">Expense (Given) <i class="bi bi-box-arrow-up-right" style="font-size: 0.65rem;"></i></small>
+          <h5 class="text-danger mb-0">
+            ₹ {{ current_data.expense }}
+          </h5>
+        </a>
       </div>
 
       <div class="col-6 col-md-2">
