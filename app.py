@@ -4472,6 +4472,8 @@ def register_routes(app: Flask) -> None:
         total = sum(e.amount for e in expenses)
         employees = Employee.query.order_by(Employee.name).all()
         categories = [c.name for c in ExpenseCategory.query.order_by(ExpenseCategory.name).all()]
+        existing_exp_cats = [row[0] for row in db.session.query(Expense.category).distinct().all() if row[0]]
+        filter_categories = sorted(set(categories) | set(existing_exp_cats), key=lambda x: x.lower())
         active_loans = Loan.query.filter_by(is_closed=False).all()
         today = date.today().isoformat()
 
@@ -4487,6 +4489,7 @@ def register_routes(app: Flask) -> None:
             given_filter=given_filter,
             employees=employees,
             categories=categories,
+            filter_categories=filter_categories,
             active_loans=active_loans,
             today=today
         )
