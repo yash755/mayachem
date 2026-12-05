@@ -2,61 +2,254 @@
 {% block title %}Party Trends & Reorder Predictions{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
-  <h3 class="mb-0 fw-bold"><i class="bi bi-graph-up-arrow text-primary me-2"></i> Party Reorder Predictions</h3>
-</div>
-
-<div class="card shadow-sm border-0 mb-4">
-  <div class="card-body">
-    <p class="text-muted mb-0">
-      This algorithm analyzes historical sales data to calculate the average number of days between orders for each client. 
-      It then predicts when they are due for their next order based on their most recent purchase date.
-      <em>Note: Clients with fewer than 2 total orders are not shown as there isn't enough data to establish a trend.</em>
-    </p>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h3 class="mb-0 fw-bold">
+      <i class="bi bi-graph-up-arrow text-primary me-2"></i>Party Reorder &amp; Follow-ups
+      {% if due_count > 0 %}
+      <span class="badge bg-danger fs-6 ms-2">{{ due_count }} due</span>
+      {% endif %}
+    </h3>
+    <small class="text-muted">Order cycle uses the median of each client's last 6 order gaps (or your custom override).</small>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#telegramSettingsModal">
+      <i class="bi bi-telegram me-1"></i> Telegram Settings
+    </button>
+    <form method="post" action="{{ url_for('party_trends_telegram_send_now') }}" class="d-inline">
+      <button type="submit" class="btn btn-sm btn-primary" {% if not tg_token or not tg_chat_id %}disabled title="Configure Telegram Settings first"{% endif %}>
+        <i class="bi bi-send me-1"></i> Send Now to Telegram
+      </button>
+    </form>
   </div>
 </div>
 
-<div class="card shadow-sm border-0">
-  <div class="card-header bg-white fw-bold">
-    Prediction Dashboard
+<!-- Active Clients Table -->
+<div class="card shadow-sm border-0 mb-4">
+  <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+    <span class="fw-bold">Active Follow-up List</span>
+    <span class="text-muted small">{{ trends|length }} clients</span>
   </div>
   <div class="table-responsive">
-    <table class="table table-striped table-hover mb-0 align-middle">
-      <thead class="table-dark">
+    <table class="table table-hover mb-0 align-middle">
+      <thead class="table-light">
         <tr>
-          <th>Client Name</th>
-          <th class="text-center">Total Orders</th>
-          <th class="text-center">Avg. Order Cycle</th>
-          <th>Last Order Date</th>
-          <th>Expected Reorder Date</th>
+          <th class="ps-3">Client</th>
+          <th class="text-center">Orders</th>
+          <th class="text-center">Order Cycle</th>
+          <th>Last Order</th>
+          <th>Expected Next</th>
           <th class="text-center">Status</th>
+          <th class="text-end pe-3">Actions</th>
         </tr>
       </thead>
       <tbody>
-        {% for trend in trends %}
-        <tr>
-          <td class="fw-bold">{{ trend.client_name }}</td>
-          <td class="text-center">{{ trend.total_orders }}</td>
-          <td class="text-center">{{ trend.avg_cycle }} days</td>
-          <td>{{ trend.last_order_date.strftime('%d %b %Y') }}</td>
-          <td class="fw-medium">{{ trend.expected_date.strftime('%d %b %Y') }}</td>
-          <td class="text-center">
-            {% if trend.status == 'Overdue' %}
-              <span class="badge bg-danger">Overdue (by {{ trend.days_until | abs }} days)</span>
-            {% elif trend.status == 'Due Soon' %}
-              <span class="badge bg-warning text-dark">Due in {{ trend.days_until }} days</span>
+        {% for t in trends %}
+        <tr class="{{ 'table-secondary opacity-75' if t.is_snoozed else '' }}">
+          <td class="ps-3">
+            <div class="fw-bold">{{ t.client_name }}</div>
+            {% if t.phone %}<small class="text-muted">{{ t.phone }}</small>{% endif %}
+          </td>
+          <td class="text-center">{{ t.total_orders }}</td>
+          <td class="text-center text-nowrap">
+            <span>{{ t.avg_cycle }}d</span>
+            {% if t.custom_cycle %}<span class="badge bg-info text-dark ms-1" title="Custom cycle">custom</span>{% endif %}
+            <button type="button" class="btn btn-sm btn-link text-secondary p-0 ms-1"
+              title="Set custom order cycle"
+              data-client-id="{{ t.client_id }}"
+              data-client-name="{{ t.client_name }}"
+              data-custom-cycle="{{ t.custom_cycle or '' }}"
+              onclick="openCycleModal(this)">
+              <i class="bi bi-pencil-square"></i>
+            </button>
+          </td>
+          <td class="text-nowrap">{{ t.last_order_date.strftime('%d %b %Y') }}</td>
+          <td class="fw-medium text-nowrap">{{ t.expected_date.strftime('%d %b %Y') }}</td>
+          <td class="text-center text-nowrap">
+            {% if t.is_snoozed %}
+              <span class="badge bg-secondary">Snoozed till {{ t.snooze_until.strftime('%d %b') }}</span>
+            {% elif t.status == 'Overdue' %}
+              <span class="badge bg-danger">Overdue ({{ t.days_until | abs }}d)</span>
+            {% elif t.status == 'Due Soon' %}
+              <span class="badge bg-warning text-dark">
+                {% if t.days_until == 0 %}Due Today{% else %}Due in {{ t.days_until }}d{% endif %}
+              </span>
             {% else %}
-              <span class="badge bg-success">Normal (Due in {{ trend.days_until }} days)</span>
+              <span class="badge bg-success">In {{ t.days_until }}d</span>
+            {% endif %}
+          </td>
+          <td class="text-end pe-3 text-nowrap">
+            {% if t.wa_phone %}
+            <a href="https://wa.me/{{ t.wa_phone }}?text={{ ('Hello ' ~ t.client_name ~ ', just checking in to see if you need stock for your next order.')|urlencode }}"
+               target="_blank" class="btn btn-sm btn-outline-success me-1" title="Message on WhatsApp">
+              <i class="bi bi-whatsapp"></i>
+            </a>
+            {% endif %}
+            {% if t.is_snoozed %}
+            <form method="post" action="{{ url_for('party_trends_snooze', client_id=t.client_id) }}" class="d-inline">
+              <input type="hidden" name="days" value="0">
+              <button type="submit" class="btn btn-sm btn-outline-secondary" title="Clear snooze">Unsnooze</button>
+            </form>
+            {% else %}
+            <form method="post" action="{{ url_for('party_trends_snooze', client_id=t.client_id) }}" class="d-inline">
+              <input type="hidden" name="days" value="3">
+              <button type="submit" class="btn btn-sm btn-outline-primary" title="Mark followed up (snooze 3 days)">
+                <i class="bi bi-check2 me-1"></i>Followed Up
+              </button>
+            </form>
             {% endif %}
           </td>
         </tr>
         {% else %}
         <tr>
-          <td colspan="6" class="text-center text-muted py-4">No prediction data available. Clients need at least 2 orders.</td>
+          <td colspan="7" class="text-center text-muted py-4">No prediction data available yet. Clients need at least 2 orders on different dates (or a custom cycle).</td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
 </div>
+
+<!-- Dormant Clients (Collapsible) -->
+{% if dormant_trends %}
+<div class="card shadow-sm border-0 mb-4">
+  <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center"
+       style="cursor: pointer;" data-bs-toggle="collapse" data-bs-target="#dormantCollapse">
+    <span class="fw-bold text-muted">
+      <i class="bi bi-moon me-2"></i>Dormant Clients ({{ dormant_trends|length }})
+      <small class="fw-normal ms-1">— no order for a long time; excluded from Telegram alerts</small>
+    </span>
+    <i class="bi bi-chevron-down text-muted"></i>
+  </div>
+  <div class="collapse" id="dormantCollapse">
+    <div class="table-responsive">
+      <table class="table table-hover mb-0 align-middle">
+        <thead class="table-light">
+          <tr>
+            <th class="ps-3">Client</th>
+            <th class="text-center">Orders</th>
+            <th class="text-center">Old Cycle</th>
+            <th>Last Order</th>
+            <th class="text-end pe-3">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for t in dormant_trends %}
+          <tr>
+            <td class="ps-3 fw-semibold">{{ t.client_name }}</td>
+            <td class="text-center">{{ t.total_orders }}</td>
+            <td class="text-center">{{ t.avg_cycle }}d</td>
+            <td class="text-muted">{{ t.last_order_date.strftime('%d %b %Y') }}</td>
+            <td class="text-end pe-3">
+              {% if t.wa_phone %}
+              <a href="https://wa.me/{{ t.wa_phone }}?text={{ ('Hello ' ~ t.client_name ~ ', hope you are doing well! Reaching out to check if you need any material.')|urlencode }}"
+                 target="_blank" class="btn btn-sm btn-outline-success">
+                <i class="bi bi-whatsapp me-1"></i>Check In
+              </a>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- Custom Order Cycle Modal -->
+<div class="modal fade" id="customCycleModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="post" id="customCycleForm">
+        <div class="modal-header bg-primary text-white border-0">
+          <h5 class="modal-title fw-bold">Custom Order Cycle</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body p-4">
+          <p class="mb-3">Set a fixed order cycle for <strong id="cycleClientName"></strong>.</p>
+          <label class="form-label fw-semibold">Cycle (days)</label>
+          <input type="number" min="1" name="custom_cycle" id="cycleDaysInput" class="form-control" placeholder="Leave blank for automatic">
+          <div class="form-text">Leave empty and save to go back to the auto-calculated median cycle.</div>
+        </div>
+        <div class="modal-footer border-0 pt-0 p-4">
+          <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary px-4 fw-bold">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Telegram Settings Modal -->
+<div class="modal fade" id="telegramSettingsModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="post" action="{{ url_for('party_trends_telegram_settings') }}">
+        <div class="modal-header bg-primary text-white border-0">
+          <h5 class="modal-title fw-bold"><i class="bi bi-telegram me-2"></i>Telegram Alert Settings</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body p-4">
+          <div class="mb-3">
+            <label class="form-label fw-semibold">Bot Token</label>
+            <input type="text" name="telegram_bot_token" id="tgTokenInput" class="form-control" value="{{ tg_token }}" placeholder="123456789:ABCdef...">
+            <div class="form-text">Get this from <strong>@BotFather</strong> on Telegram.</div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label fw-semibold d-flex justify-content-between align-items-center">
+              <span>Chat / Group ID</span>
+              <button type="button" class="btn btn-sm btn-outline-primary py-0" id="detectChatBtn" onclick="detectTelegramChats()">
+                <i class="bi bi-search me-1"></i>Detect Chat ID
+              </button>
+            </label>
+            <input type="text" name="telegram_chat_id" id="tgChatIdInput" class="form-control" value="{{ tg_chat_id }}" placeholder="-1001234567890">
+            <div class="form-text">Add the bot to your group, send <code>hi</code> in the group, then click <strong>Detect Chat ID</strong>. You can also enter multiple IDs separated by commas.</div>
+            <div id="detectChatResults" class="mt-2"></div>
+          </div>
+        </div>
+        <div class="modal-footer border-0 pt-0 p-4">
+          <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary px-4 fw-bold">Save Settings</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script>
+function openCycleModal(btn) {
+  const cid = btn.dataset.clientId;
+  document.getElementById('cycleClientName').textContent = btn.dataset.clientName;
+  document.getElementById('cycleDaysInput').value = btn.dataset.customCycle || '';
+  document.getElementById('customCycleForm').action = `/reports/party-trends/client/${cid}/cycle`;
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('customCycleModal')).show();
+}
+
+async function detectTelegramChats() {
+  const token = document.getElementById('tgTokenInput').value.trim();
+  const out = document.getElementById('detectChatResults');
+  const btn = document.getElementById('detectChatBtn');
+  out.innerHTML = '<small class="text-muted">Checking Telegram...</small>';
+  btn.disabled = true;
+  try {
+    const fd = new FormData();
+    fd.append('telegram_bot_token', token);
+    const resp = await fetch('{{ url_for("party_trends_telegram_detect") }}', { method: 'POST', body: fd });
+    const data = await resp.json();
+    if (!data.ok) {
+      out.innerHTML = `<div class="alert alert-warning py-2 px-3 small mb-0">${data.error}</div>`;
+    } else {
+      out.innerHTML = data.chats.map(c =>
+        `<button type="button" class="btn btn-sm btn-outline-secondary me-1 mb-1" onclick="document.getElementById('tgChatIdInput').value='${c.id}'">` +
+        `${c.title} (${c.type}: ${c.id})</button>`
+      ).join('');
+    }
+  } catch (err) {
+    out.innerHTML = `<div class="alert alert-danger py-2 px-3 small mb-0">Failed: ${err}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+</script>
 {% endblock %}

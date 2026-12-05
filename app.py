@@ -99,6 +99,18 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
             db.session.rollback()
 
         try:
+            db.session.execute(text("ALTER TABLE client ADD COLUMN custom_order_cycle_days INTEGER;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE client ADD COLUMN followup_snooze_until DATE;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
             db.session.execute(text("ALTER TABLE sale ADD COLUMN is_black BOOLEAN DEFAULT 0 NOT NULL;"))
             db.session.execute(text("UPDATE sale SET is_black = 1 WHERE sale_type = 'black_bill';"))
             db.session.commit()
@@ -235,6 +247,8 @@ class Client(db.Model):
     is_other = db.Column(db.Boolean, default=False, nullable=False, server_default='0')
     is_active = db.Column(db.Boolean, default=True, nullable=False, server_default='1')
     is_black = db.Column(db.Boolean, default=False, nullable=False, server_default='0')
+    custom_order_cycle_days = db.Column(db.Integer, nullable=True)
+    followup_snooze_until = db.Column(db.Date, nullable=True)
 
     def __repr__(self) -> str:
         return f"<Client {self.name}>"
@@ -809,6 +823,172 @@ def commit_or_rollback():
     except Exception:
         db.session.rollback()
         raise
+
+
+def _get_app_setting(key: str, default: str = "") -> str:
+    setting = AppSetting.query.filter_by(key=key).first()
+    return setting.value if (setting and setting.value is not None) else default
+
+
+def _set_app_setting(key: str, value: str) -> None:
+    setting = AppSetting.query.filter_by(key=key).first()
+    if not setting:
+        setting = AppSetting(key=key, value=value)
+        db.session.add(setting)
+    else:
+        setting.value = value
+
+
+def compute_party_trends():
+    """Return (active_trends, dormant_trends) using recent median order cycle or custom override."""
+    import statistics
+
+    clients = Client.query.filter_by(is_active=True, is_client=True).all()
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    active_trends = []
+    dormant_trends = []
+
+    for client in clients:
+        sales = Sale.query.filter_by(client_name=client.name).order_by(Sale.date.asc()).all()
+        if not sales:
+            continue
+
+        custom_cycle = client.custom_order_cycle_days if (client.custom_order_cycle_days and client.custom_order_cycle_days > 0) else None
+        if custom_cycle is not None:
+            cycle_days = float(custom_cycle)
+        else:
+            if len(sales) < 2:
+                continue
+            # Use distinct order dates so multiple bills on the same day don't create 0-day gaps
+            order_dates = sorted({s.date for s in sales})
+            if len(order_dates) < 2:
+                continue
+            intervals = [(order_dates[i] - order_dates[i - 1]).days for i in range(1, len(order_dates))]
+            recent_intervals = intervals[-6:]
+            cycle_days = float(statistics.median(recent_intervals))
+
+        last_sale_date = sales[-1].date
+        expected_date = last_sale_date + timedelta(days=max(1, round(cycle_days)))
+        days_until = (expected_date - today).days
+
+        is_snoozed = bool(client.followup_snooze_until and client.followup_snooze_until > today)
+        dormant_cutoff = max(cycle_days * 3, 90)
+        is_dormant = (days_until < 0) and (abs(days_until) > dormant_cutoff) and (custom_cycle is None)
+
+        if is_dormant:
+            status = "Dormant"
+        elif days_until < 0:
+            status = "Overdue"
+        elif days_until <= 3:
+            status = "Due Soon"
+        else:
+            status = "Normal"
+
+        phone_digits = "".join(ch for ch in (client.phone or "") if ch.isdigit())
+        if len(phone_digits) == 10:
+            phone_digits = "91" + phone_digits
+
+        row = {
+            "client_id": client.id,
+            "client_name": client.name,
+            "phone": client.phone or "",
+            "wa_phone": phone_digits,
+            "total_orders": len(sales),
+            "avg_cycle": round(cycle_days, 1),
+            "custom_cycle": custom_cycle,
+            "last_order_date": last_sale_date,
+            "expected_date": expected_date,
+            "days_until": days_until,
+            "status": status,
+            "is_snoozed": is_snoozed,
+            "snooze_until": client.followup_snooze_until,
+        }
+        if is_dormant:
+            dormant_trends.append(row)
+        else:
+            active_trends.append(row)
+
+    # Most urgent (unsnoozed, most overdue) first
+    active_trends.sort(key=lambda x: (x["is_snoozed"], x["days_until"]))
+    dormant_trends.sort(key=lambda x: x["last_order_date"], reverse=True)
+    return active_trends, dormant_trends
+
+
+def send_telegram_followup_digest(force_send: bool = False):
+    """Send today's Overdue + Due Soon follow-up digest to configured Telegram chat ID(s)."""
+    import urllib.request
+    import urllib.parse
+    import json as _json
+    import html as _html
+
+    token = _get_app_setting("telegram_bot_token", "").strip()
+    chat_ids_raw = _get_app_setting("telegram_chat_id", "").strip()
+    if not token or not chat_ids_raw:
+        return False, "Telegram Bot Token and Chat ID are not configured yet."
+
+    chat_ids = [c.strip() for c in chat_ids_raw.split(",") if c.strip()]
+    active_trends, _ = compute_party_trends()
+    overdue = [t for t in active_trends if t["status"] == "Overdue" and not t["is_snoozed"]]
+    due_soon = [t for t in active_trends if t["status"] == "Due Soon" and not t["is_snoozed"]]
+
+    if not overdue and not due_soon:
+        if not force_send:
+            return True, "No clients due for follow-up today (no message sent)."
+        today_str = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d %b %Y")
+        text_body = f"<b>MayaChem Follow-ups ({today_str})</b>\n\nNo clients are overdue or due in the next 3 days."
+    else:
+        today_str = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d %b %Y")
+        lines = [f"<b>MayaChem Order Follow-ups ({today_str})</b>"]
+        if overdue:
+            lines.append(f"\n<b>Overdue ({len(overdue)}):</b>")
+            for t in overdue:
+                name = _html.escape(t["client_name"])
+                phone = f" ({_html.escape(t['phone'])})" if t["phone"] else ""
+                lines.append(
+                    f"• <b>{name}</b>{phone} — overdue by {abs(t['days_until'])}d "
+                    f"(last: {t['last_order_date'].strftime('%d %b')}, cycle: {t['avg_cycle']}d)"
+                )
+        if due_soon:
+            lines.append(f"\n<b>Due Soon ({len(due_soon)}):</b>")
+            for t in due_soon:
+                name = _html.escape(t["client_name"])
+                phone = f" ({_html.escape(t['phone'])})" if t["phone"] else ""
+                due_lbl = "due today" if t["days_until"] == 0 else f"in {t['days_until']}d"
+                lines.append(
+                    f"• <b>{name}</b>{phone} — {due_lbl} "
+                    f"(last: {t['last_order_date'].strftime('%d %b')}, cycle: {t['avg_cycle']}d)"
+                )
+        text_body = "\n".join(lines)
+
+    sent = 0
+    errors = []
+    for cid in chat_ids:
+        try:
+            payload = urllib.parse.urlencode({
+                "chat_id": cid,
+                "text": text_body,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": "true",
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                data=payload,
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                res = _json.loads(resp.read().decode("utf-8"))
+                if res.get("ok"):
+                    sent += 1
+                else:
+                    errors.append(f"{cid}: {res.get('description', 'API error')}")
+        except Exception as exc:
+            errors.append(f"{cid}: {exc}")
+
+    if sent and not errors:
+        return True, f"Follow-up alert sent to Telegram ({len(overdue)} overdue, {len(due_soon)} due soon)."
+    if sent and errors:
+        return False, f"Sent to {sent} chat(s), failed for: {'; '.join(errors)}"
+    return False, f"Telegram send failed: {'; '.join(errors)}"
 
 
 def get_cc_cycle_start_day() -> int:
@@ -5814,45 +5994,92 @@ def register_cli(app: Flask) -> None:
 
     @app.route("/reports/party-trends")
     def party_trends():
-        clients = Client.query.filter_by(is_active=True, is_client=True).all()
-        trends = []
-        today = datetime.now().date()
-        
-        for client in clients:
-            sales = Sale.query.filter_by(client_name=client.name).order_by(Sale.date.asc()).all()
-            if len(sales) < 2:
-                continue
-                
-            intervals = []
-            for i in range(1, len(sales)):
-                delta = (sales[i].date - sales[i-1].date).days
-                if delta >= 0:
-                    intervals.append(delta)
-                    
-            if not intervals:
-                continue
-                
-            avg_days = sum(intervals) / len(intervals)
-            last_sale_date = sales[-1].date
-            expected_date = last_sale_date + timedelta(days=avg_days)
-            days_until = (expected_date - today).days
-            
-            status = "Overdue" if days_until < 0 else ("Due Soon" if days_until <= 7 else "Normal")
-            
-            trends.append({
-                "client_name": client.name,
-                "total_orders": len(sales),
-                "avg_cycle": round(avg_days, 1),
-                "last_order_date": last_sale_date,
-                "expected_date": expected_date,
-                "days_until": days_until,
-                "status": status
-            })
-            
-        # Sort by most recent order date descending
-        trends.sort(key=lambda x: x["last_order_date"], reverse=True)
-            
-        return render_template("party_trends.html", trends=trends)
+        active_trends, dormant_trends = compute_party_trends()
+        due_count = sum(1 for t in active_trends if t["status"] in ("Overdue", "Due Soon") and not t["is_snoozed"])
+        tg_token = _get_app_setting("telegram_bot_token", "")
+        tg_chat_id = _get_app_setting("telegram_chat_id", "")
+        return render_template(
+            "party_trends.html",
+            trends=active_trends,
+            dormant_trends=dormant_trends,
+            due_count=due_count,
+            tg_token=tg_token,
+            tg_chat_id=tg_chat_id,
+        )
+
+    @app.route("/reports/party-trends/client/<int:client_id>/cycle", methods=["POST"])
+    def party_trends_set_cycle(client_id):
+        client = Client.query.get_or_404(client_id)
+        raw = (request.form.get("custom_cycle") or "").strip()
+        if not raw:
+            client.custom_order_cycle_days = None
+            flash(f"Reset {client.name} to auto-calculated order cycle.", "success")
+        else:
+            days = _to_int(raw, 0)
+            if days <= 0:
+                flash("Custom cycle must be at least 1 day.", "danger")
+                return redirect(url_for("party_trends"))
+            client.custom_order_cycle_days = days
+            flash(f"Set custom order cycle for {client.name} to {days} days.", "success")
+        db.session.commit()
+        return redirect(url_for("party_trends"))
+
+    @app.route("/reports/party-trends/client/<int:client_id>/snooze", methods=["POST"])
+    def party_trends_snooze(client_id):
+        client = Client.query.get_or_404(client_id)
+        days = _to_int(request.form.get("days"), 3)
+        today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        if days <= 0:
+            client.followup_snooze_until = None
+            flash(f"Cleared follow-up snooze for {client.name}.", "success")
+        else:
+            client.followup_snooze_until = today_ist + timedelta(days=days)
+            flash(f"Marked {client.name} as followed up (snoozed for {days} days).", "success")
+        db.session.commit()
+        return redirect(url_for("party_trends"))
+
+    @app.route("/reports/party-trends/telegram/settings", methods=["POST"])
+    def party_trends_telegram_settings():
+        token = (request.form.get("telegram_bot_token") or "").strip()
+        chat_id = (request.form.get("telegram_chat_id") or "").strip()
+        _set_app_setting("telegram_bot_token", token)
+        _set_app_setting("telegram_chat_id", chat_id)
+        db.session.commit()
+        flash("Telegram settings saved.", "success")
+        return redirect(url_for("party_trends"))
+
+    @app.route("/reports/party-trends/telegram/detect", methods=["POST"])
+    def party_trends_telegram_detect():
+        token = (request.form.get("telegram_bot_token") or "").strip() or _get_app_setting("telegram_bot_token", "")
+        if not token:
+            return jsonify({"ok": False, "error": "Enter your Bot Token first."}), 400
+        try:
+            import urllib.request
+            import json as _json
+            url = f"https://api.telegram.org/bot{token}/getUpdates?limit=25"
+            with urllib.request.urlopen(url, timeout=10) as resp:
+                data = _json.loads(resp.read().decode("utf-8"))
+            if not data.get("ok"):
+                return jsonify({"ok": False, "error": data.get("description", "Telegram API error")}), 400
+            chats = {}
+            for upd in data.get("result", []):
+                msg = upd.get("message") or upd.get("my_chat_member") or upd.get("channel_post") or {}
+                chat = msg.get("chat") or {}
+                cid = chat.get("id")
+                if cid is not None:
+                    title = chat.get("title") or " ".join(filter(None, [chat.get("first_name"), chat.get("last_name")])) or str(cid)
+                    chats[str(cid)] = {"id": str(cid), "title": title, "type": chat.get("type", "")}
+            if not chats:
+                return jsonify({"ok": False, "error": "No recent chats found. Send a message (like 'hi') in your group or to the bot, then click Detect again."})
+            return jsonify({"ok": True, "chats": list(chats.values())})
+        except Exception as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 500
+
+    @app.route("/reports/party-trends/telegram/send-now", methods=["POST"])
+    def party_trends_telegram_send_now():
+        ok, msg = send_telegram_followup_digest(force_send=True)
+        flash(msg, "success" if ok else "danger")
+        return redirect(url_for("party_trends"))
 
     @app.route("/twilio-test", methods=["GET", "POST"])
     def twilio_test():
