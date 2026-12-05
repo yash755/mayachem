@@ -570,6 +570,18 @@ class ProductBatch(db.Model):
     def __repr__(self) -> str:
         return f"<ProductBatch product={self.product_id} rate={self.rate} qty={self.quantity_kg}>"
 
+class QuickSaleEntry(db.Model):
+    """Report-only entries from the White vs Black popup. Never touches stock, sales or ledgers."""
+    id = db.Column(db.Integer, primary_key=True)
+    date = db.Column(db.Date, nullable=False)
+    product_id = db.Column(db.Integer, db.ForeignKey("product.id"), nullable=False)
+    client_name = db.Column(db.String(160), nullable=False)
+    quantity_kg = db.Column(db.Float, nullable=False, default=0.0)
+    is_black = db.Column(db.Boolean, default=False, nullable=False, server_default='0')
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    product = db.relationship("Product", foreign_keys=[product_id], lazy="joined")
+
+
 class ProductWastage(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     product_id = db.Column(db.Integer, db.ForeignKey("product.id"), nullable=False)
@@ -3824,6 +3836,25 @@ def register_routes(app: Flask) -> None:
                 p_after_waste[w.product_id] += qty
 
         rows = []
+        # Popup quick entries: white ones reduce stored white_stock_kg (like a white sale); black ones are report-only
+        q_from_white = defaultdict(float)
+        q_month_white = defaultdict(float)
+        q_month_black = defaultdict(float)
+        quick_entries_month = []
+        for q in QuickSaleEntry.query.filter(QuickSaleEntry.date >= month_start).all():
+            qty = q.quantity_kg or 0.0
+            in_month = q.date < next_month_start
+            if q.is_black:
+                if in_month:
+                    q_month_black[q.product_id] += qty
+            else:
+                q_from_white[q.product_id] += qty
+                if in_month:
+                    q_month_white[q.product_id] += qty
+            if in_month:
+                quick_entries_month.append(q)
+        quick_entries_month.sort(key=lambda q: (q.date, q.id), reverse=True)
+
         totals = {
             "white_opening": 0.0,
             "purchases": 0.0,
@@ -3842,11 +3873,11 @@ def register_routes(app: Flask) -> None:
             cur_phys = p.current_stock_kg or 0.0
 
             m_pur = round(p_month_pur[pid], 2)
-            m_white = round(p_month_white[pid], 2)
-            m_black = round(p_month_black[pid], 2)
+            m_white = round(p_month_white[pid] + q_month_white[pid], 2)
+            m_black = round(p_month_black[pid] + q_month_black[pid], 2)
             m_waste = round(p_month_waste[pid], 2)
 
-            white_opening = round(cur_white - p_from_pur[pid] + p_from_white[pid], 2)
+            white_opening = round(cur_white - p_from_pur[pid] + p_from_white[pid] + q_from_white[pid], 2)
             white_closing = round(white_opening + m_pur - m_white, 2)
             post_black_closing = round(white_closing - m_black, 2)
             physical_closing = round(
@@ -3889,8 +3920,54 @@ def register_routes(app: Flask) -> None:
             totals=totals,
             month_filter=month_filter,
             month_label=month_label,
-            black_sales_list=month_black_sales_details
+            black_sales_list=month_black_sales_details,
+            quick_entries=quick_entries_month,
+            quick_clients=Client.query.filter_by(is_active=True, is_client=True).order_by(Client.name.asc()).all(),
+            today_str=today_ist.strftime("%Y-%m-%d")
         )
+
+    @app.route("/reports/white-black-stock/quick-black-sale", methods=["POST"])
+    def white_black_quick_black_sale():
+        month_filter = (request.form.get("month") or "").strip()
+        try:
+            product = Product.query.get(_to_int(request.form.get("product_id"), 0))
+            client = Client.query.get(_to_int(request.form.get("client_id"), 0))
+            qty = _to_float(request.form.get("quantity_kg"), 0.0)
+            date_val = _parse_date(request.form.get("date") or "")
+            if not product:
+                raise ValueError("Product is required")
+            if not client:
+                raise ValueError("Client is required")
+            if qty <= 0:
+                raise ValueError("Quantity must be greater than 0")
+
+            is_blk = (request.form.get("sale_kind") or "black").strip().lower() != "white"
+            db.session.add(QuickSaleEntry(
+                date=date_val,
+                product_id=product.id,
+                client_name=client.name,
+                quantity_kg=qty,
+                is_black=is_blk,
+            ))
+            if not is_blk:
+                product.change_white_stock(-qty)  # white entry reduces white book only; physical untouched
+            db.session.commit()
+            flash(f"Quick {'black' if is_blk else 'white'} entry saved: {product.name} — {qty:.2f} kg ({client.name}). Physical stock untouched.", "success")
+        except Exception as exc:
+            db.session.rollback()
+            flash(f"Error saving quick sale: {exc}", "danger")
+        return redirect(url_for("white_black_stock_report", month=month_filter))
+
+    @app.route("/reports/white-black-stock/quick-entry/<int:entry_id>/delete", methods=["POST"])
+    def white_black_quick_entry_delete(entry_id):
+        month_filter = (request.form.get("month") or "").strip()
+        entry = QuickSaleEntry.query.get_or_404(entry_id)
+        if not entry.is_black and entry.product:
+            entry.product.change_white_stock(entry.quantity_kg or 0.0)  # restore white book
+        db.session.delete(entry)
+        db.session.commit()
+        flash("Quick entry deleted.", "success")
+        return redirect(url_for("white_black_stock_report", month=month_filter))
 
     @app.route("/reports/white-black-stock/override", methods=["POST"])
     def white_black_stock_override():
@@ -3919,9 +3996,17 @@ def register_routes(app: Flask) -> None:
                 .all()
                 if not (bool(s.is_black) or s.sale_type == "black_bill")
             )
+            quick_white_from = sum(
+                (q.quantity_kg or 0.0)
+                for q in QuickSaleEntry.query.filter(
+                    QuickSaleEntry.product_id == p.id,
+                    QuickSaleEntry.date >= month_start,
+                    QuickSaleEntry.is_black == False,
+                ).all()
+            )
 
             # Only adjusts white_stock_kg; never touches current_stock_kg or sales/purchases
-            p.white_stock_kg = round(desired_opening + purchases_from - white_sales_from, 2)
+            p.white_stock_kg = round(desired_opening + purchases_from - white_sales_from - quick_white_from, 2)
             db.session.commit()
             flash(f"Updated White Opening Stock for {p.name} ({month_filter}) to {desired_opening:.1f} kg (physical stock untouched).", "success")
         except Exception as exc:
