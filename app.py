@@ -106,6 +106,18 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
             db.session.rollback()
 
         try:
+            db.session.execute(text("ALTER TABLE quick_sale_entry ADD COLUMN direction VARCHAR(10) DEFAULT 'reduce' NOT NULL;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE quick_sale_entry ADD COLUMN note VARCHAR(300);"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
             db.session.execute(text("ALTER TABLE product ADD COLUMN white_stock_kg FLOAT DEFAULT 0.0 NOT NULL;"))
             db.session.execute(text("UPDATE product SET white_stock_kg = current_stock_kg;"))
             db.session.commit()
@@ -578,8 +590,18 @@ class QuickSaleEntry(db.Model):
     client_name = db.Column(db.String(160), nullable=False)
     quantity_kg = db.Column(db.Float, nullable=False, default=0.0)
     is_black = db.Column(db.Boolean, default=False, nullable=False, server_default='0')
+    direction = db.Column(db.String(10), nullable=False, default="reduce", server_default="reduce")  # reduce / add
+    note = db.Column(db.String(300), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     product = db.relationship("Product", foreign_keys=[product_id], lazy="joined")
+
+    @property
+    def is_add(self) -> bool:
+        return (self.direction or "reduce") == "add"
+
+    @property
+    def display_note(self) -> str:
+        return self.note or self.client_name or ""
 
 
 class ProductWastage(db.Model):
@@ -3836,21 +3858,23 @@ def register_routes(app: Flask) -> None:
                 p_after_waste[w.product_id] += qty
 
         rows = []
-        # Popup quick entries: white ones reduce stored white_stock_kg (like a white sale); black ones are report-only
-        q_from_white = defaultdict(float)
-        q_month_white = defaultdict(float)
-        q_month_black = defaultdict(float)
+        # White Book Adjustments (popup): move white_stock_kg only. Old black quick entries are ignored.
+        q_from_add = defaultdict(float)
+        q_from_reduce = defaultdict(float)
+        q_month_add = defaultdict(float)
+        q_month_reduce = defaultdict(float)
         quick_entries_month = []
-        for q in QuickSaleEntry.query.filter(QuickSaleEntry.date >= month_start).all():
+        for q in QuickSaleEntry.query.filter(QuickSaleEntry.date >= month_start, QuickSaleEntry.is_black == False).all():
             qty = q.quantity_kg or 0.0
             in_month = q.date < next_month_start
-            if q.is_black:
+            if q.is_add:
+                q_from_add[q.product_id] += qty
                 if in_month:
-                    q_month_black[q.product_id] += qty
+                    q_month_add[q.product_id] += qty
             else:
-                q_from_white[q.product_id] += qty
+                q_from_reduce[q.product_id] += qty
                 if in_month:
-                    q_month_white[q.product_id] += qty
+                    q_month_reduce[q.product_id] += qty
             if in_month:
                 quick_entries_month.append(q)
         quick_entries_month.sort(key=lambda q: (q.date, q.id), reverse=True)
@@ -3859,6 +3883,7 @@ def register_routes(app: Flask) -> None:
             "white_opening": 0.0,
             "purchases": 0.0,
             "white_sales": 0.0,
+            "adjustment": 0.0,
             "white_closing": 0.0,
             "black_sales": 0.0,
             "wastage": 0.0,
@@ -3873,12 +3898,15 @@ def register_routes(app: Flask) -> None:
             cur_phys = p.current_stock_kg or 0.0
 
             m_pur = round(p_month_pur[pid], 2)
-            m_white = round(p_month_white[pid] + q_month_white[pid], 2)
-            m_black = round(p_month_black[pid] + q_month_black[pid], 2)
+            m_white = round(p_month_white[pid], 2)
+            m_adj = round(q_month_add[pid] - q_month_reduce[pid], 2)
+            m_black = round(p_month_black[pid], 2)
             m_waste = round(p_month_waste[pid], 2)
 
-            white_opening = round(cur_white - p_from_pur[pid] + p_from_white[pid] + q_from_white[pid], 2)
-            white_closing = round(white_opening + m_pur - m_white, 2)
+            white_opening = round(
+                cur_white - p_from_pur[pid] - q_from_add[pid] + p_from_white[pid] + q_from_reduce[pid], 2
+            )
+            white_closing = round(white_opening + m_pur - m_white + m_adj, 2)
             post_black_closing = round(white_closing - m_black, 2)
             physical_closing = round(
                 cur_phys - p_after_pur[pid] + p_after_white[pid] + p_after_black[pid] + p_after_waste[pid],
@@ -3891,6 +3919,7 @@ def register_routes(app: Flask) -> None:
                 "white_opening": white_opening,
                 "purchases": m_pur,
                 "white_sales": m_white,
+                "adjustment": m_adj,
                 "white_closing": white_closing,
                 "black_sales": m_black,
                 "wastage": m_waste,
@@ -3902,6 +3931,7 @@ def register_routes(app: Flask) -> None:
             totals["white_opening"] += white_opening
             totals["purchases"] += m_pur
             totals["white_sales"] += m_white
+            totals["adjustment"] += m_adj
             totals["white_closing"] += white_closing
             totals["black_sales"] += m_black
             totals["wastage"] += m_waste
@@ -3922,7 +3952,6 @@ def register_routes(app: Flask) -> None:
             month_label=month_label,
             black_sales_list=month_black_sales_details,
             quick_entries=quick_entries_month,
-            quick_clients=Client.query.filter_by(is_active=True, is_client=True).order_by(Client.name.asc()).all(),
             today_str=today_ist.strftime("%Y-%m-%d")
         )
 
@@ -3931,31 +3960,32 @@ def register_routes(app: Flask) -> None:
         month_filter = (request.form.get("month") or "").strip()
         try:
             product = Product.query.get(_to_int(request.form.get("product_id"), 0))
-            client = Client.query.get(_to_int(request.form.get("client_id"), 0))
             qty = _to_float(request.form.get("quantity_kg"), 0.0)
             date_val = _parse_date(request.form.get("date") or "")
+            note = (request.form.get("note") or "").strip()[:300]
+            direction = "add" if (request.form.get("direction") or "").strip().lower() == "add" else "reduce"
             if not product:
                 raise ValueError("Product is required")
-            if not client:
-                raise ValueError("Client is required")
             if qty <= 0:
                 raise ValueError("Quantity must be greater than 0")
 
-            is_blk = (request.form.get("sale_kind") or "black").strip().lower() != "white"
             db.session.add(QuickSaleEntry(
                 date=date_val,
                 product_id=product.id,
-                client_name=client.name,
+                client_name="",
+                note=note,
+                direction=direction,
                 quantity_kg=qty,
-                is_black=is_blk,
+                is_black=False,
             ))
-            if not is_blk:
-                product.change_white_stock(-qty)  # white entry reduces white book only; physical untouched
+            # White book only; physical stock, sales and ledgers untouched
+            product.change_white_stock(qty if direction == "add" else -qty)
             db.session.commit()
-            flash(f"Quick {'black' if is_blk else 'white'} entry saved: {product.name} — {qty:.2f} kg ({client.name}). Physical stock untouched.", "success")
+            sign = "+" if direction == "add" else "−"
+            flash(f"White book adjustment saved: {product.name} {sign}{qty:.2f} kg. Physical stock untouched.", "success")
         except Exception as exc:
             db.session.rollback()
-            flash(f"Error saving quick sale: {exc}", "danger")
+            flash(f"Error saving adjustment: {exc}", "danger")
         return redirect(url_for("white_black_stock_report", month=month_filter))
 
     @app.route("/reports/white-black-stock/quick-entry/<int:entry_id>/delete", methods=["POST"])
@@ -3963,10 +3993,11 @@ def register_routes(app: Flask) -> None:
         month_filter = (request.form.get("month") or "").strip()
         entry = QuickSaleEntry.query.get_or_404(entry_id)
         if not entry.is_black and entry.product:
-            entry.product.change_white_stock(entry.quantity_kg or 0.0)  # restore white book
+            qty = entry.quantity_kg or 0.0
+            entry.product.change_white_stock(-qty if entry.is_add else qty)  # reverse effect on white book
         db.session.delete(entry)
         db.session.commit()
-        flash("Quick entry deleted.", "success")
+        flash("Adjustment deleted.", "success")
         return redirect(url_for("white_black_stock_report", month=month_filter))
 
     @app.route("/reports/white-black-stock/override", methods=["POST"])
@@ -3996,8 +4027,8 @@ def register_routes(app: Flask) -> None:
                 .all()
                 if not (bool(s.is_black) or s.sale_type == "black_bill")
             )
-            quick_white_from = sum(
-                (q.quantity_kg or 0.0)
+            quick_net_from = sum(
+                ((q.quantity_kg or 0.0) if q.is_add else -(q.quantity_kg or 0.0))
                 for q in QuickSaleEntry.query.filter(
                     QuickSaleEntry.product_id == p.id,
                     QuickSaleEntry.date >= month_start,
@@ -4006,7 +4037,7 @@ def register_routes(app: Flask) -> None:
             )
 
             # Only adjusts white_stock_kg; never touches current_stock_kg or sales/purchases
-            p.white_stock_kg = round(desired_opening + purchases_from - white_sales_from - quick_white_from, 2)
+            p.white_stock_kg = round(desired_opening + purchases_from - white_sales_from + quick_net_from, 2)
             db.session.commit()
             flash(f"Updated White Opening Stock for {p.name} ({month_filter}) to {desired_opening:.1f} kg (physical stock untouched).", "success")
         except Exception as exc:
