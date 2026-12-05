@@ -122,6 +122,41 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
     register_routes(app)
     register_cli(app)
 
+    from mcp_server import create_mcp_blueprint
+    app.register_blueprint(create_mcp_blueprint({
+        "db": db,
+        "AppSetting": AppSetting,
+        "CashLedger": CashLedger,
+        "ExpenseCategory": ExpenseCategory,
+        "RecurringExpense": RecurringExpense,
+        "Client": Client,
+        "Sale": Sale,
+        "SaleItem": SaleItem,
+        "SalePayment": SalePayment,
+        "ClientCollection": ClientCollection,
+        "VendorCollection": VendorCollection,
+        "Purchase": Purchase,
+        "PurchaseItem": PurchaseItem,
+        "PurchasePayment": PurchasePayment,
+        "BottleType": BottleType,
+        "Product": Product,
+        "ProductBatch": ProductBatch,
+        "ProductWastage": ProductWastage,
+        "Employee": Employee,
+        "Expense": Expense,
+        "CreditCardExpense": CreditCardExpense,
+        "Loan": Loan,
+        "LoanRepayment": LoanRepayment,
+        "Location": Location,
+        "Lead": Lead,
+        "get_vendor_dues": get_vendor_dues,
+        "get_sales_outstanding": get_sales_outstanding,
+        "sale_item_actual_kg": sale_item_actual_kg,
+        "get_cc_cycle_start_day": get_cc_cycle_start_day,
+        "compute_cc_billing_month": compute_cc_billing_month,
+        "get_cc_cycle_range": get_cc_cycle_range,
+    }))
+
     return app
 
 
@@ -836,8 +871,8 @@ def register_routes(app: Flask) -> None:
 
     @app.before_request
     def _require_login():
-        # allow login, static without auth
-        open_endpoints = {"login", "static", "api_sms_ingest"}
+        # allow login, static, sms ingest, and bearer-token-protected MCP endpoint without session cookie
+        open_endpoints = {"login", "static", "api_sms_ingest", "mcp.mcp_endpoint"}
         if request.endpoint in open_endpoints:
             return
         if not session.get("user"):
