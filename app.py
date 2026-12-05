@@ -4426,14 +4426,19 @@ def register_routes(app: Flask) -> None:
 
         q = (request.args.get("q") or "").strip()
         category_filter = request.args.get("category")
-        month_filter = request.args.get("month")
+        month_filter = (request.args.get("month") or "").strip()
+        start_date = (request.args.get("start_date") or "").strip()
+        end_date = (request.args.get("end_date") or "").strip()
         given_filter = request.args.get("given")
 
         query = Expense.query
 
         if q:
             query = query.filter(
-                Expense.category.ilike(f"%{q}%")
+                db.or_(
+                    Expense.category.ilike(f"%{q}%"),
+                    Expense.description.ilike(f"%{q}%")
+                )
             )
         
         if category_filter:
@@ -4441,6 +4446,18 @@ def register_routes(app: Flask) -> None:
         
         if month_filter:
             query = query.filter(db.func.strftime('%Y-%m', Expense.date) == month_filter)
+
+        if start_date:
+            try:
+                query = query.filter(Expense.date >= _parse_date(start_date))
+            except Exception:
+                pass
+
+        if end_date:
+            try:
+                query = query.filter(Expense.date <= _parse_date(end_date))
+            except Exception:
+                pass
 
         if given_filter == "0":
             query = query.filter(Expense.is_given == False)
@@ -4465,6 +4482,8 @@ def register_routes(app: Flask) -> None:
             q=q,
             category_filter=category_filter,
             month_filter=month_filter,
+            start_date=start_date,
+            end_date=end_date,
             given_filter=given_filter,
             employees=employees,
             categories=categories,

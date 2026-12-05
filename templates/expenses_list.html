@@ -10,42 +10,57 @@
 </div>
 
 <div class="card border-0 shadow-sm rounded-3 mb-4">
-    <div class="card-body p-4">
-        <form method="get" class="row g-3">
-            <div class="col-md-4">
+    <div class="card-body p-3 p-md-4">
+        <form method="get" class="row g-2 g-md-3 align-items-end">
+            <div class="col-12 col-md-4">
+                <label class="form-label small text-muted fw-semibold mb-1">Search</label>
                 <div class="input-group">
                     <span class="input-group-text bg-white border-end-0"><i class="bi bi-search text-muted"></i></span>
                     <input type="text" name="q" class="form-control border-start-0" placeholder="Search by description or category..." value="{{ q or '' }}">
                 </div>
             </div>
-            <div class="col-md-3">
+            <div class="col-6 col-md-2">
+                <label class="form-label small text-muted fw-semibold mb-1">Start Date</label>
+                <input type="date" name="start_date" class="form-control" value="{{ start_date or '' }}">
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small text-muted fw-semibold mb-1">End Date</label>
+                <input type="date" name="end_date" class="form-control" value="{{ end_date or '' }}">
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small text-muted fw-semibold mb-1">Month</label>
                 <input type="month" name="month" class="form-control" value="{{ month_filter or '' }}">
             </div>
-            <div class="col-md-2">
+            <div class="col-6 col-md-2">
+                <label class="form-label small text-muted fw-semibold mb-1">Status</label>
                 <select name="given" class="form-select">
                     <option value="">All Status</option>
                     <option value="1" {% if given_filter == '1' %}selected{% endif %}>Given</option>
                     <option value="0" {% if given_filter == '0' %}selected{% endif %}>Not Yet Given</option>
                 </select>
             </div>
-            <div class="col-md-1">
-                <button type="submit" class="btn btn-outline-primary w-100">Filter</button>
+            <div class="col-6 col-md-auto">
+                <button type="submit" class="btn btn-primary w-100 px-4">
+                    <i class="bi bi-funnel me-1"></i> Filter
+                </button>
             </div>
-            <div class="col-md-2">
-                <a href="{{ url_for('expenses_list') }}" class="btn btn-outline-secondary w-100">Reset</a>
+            <div class="col-6 col-md-auto">
+                <a href="{{ url_for('expenses_list') }}" class="btn btn-outline-secondary w-100 px-4">Reset</a>
             </div>
         </form>
     </div>
 </div>
 
-{% if category_filter or month_filter or q or given_filter %}
-<div class="mb-3">
-    <span class="text-muted small">Active Filters:</span>
-    {% if category_filter %}<span class="badge bg-primary-subtle text-primary border rounded-pill px-3 ms-1">{{ category_filter }}</span>{% endif %}
-    {% if month_filter %}<span class="badge bg-primary-subtle text-primary border rounded-pill px-3 ms-1">{{ month_filter }}</span>{% endif %}
-    {% if q %}<span class="badge bg-primary-subtle text-primary border rounded-pill px-3 ms-1">"{{ q }}"</span>{% endif %}
-    {% if given_filter == '1' %}<span class="badge bg-success-subtle text-success border rounded-pill px-3 ms-1">Given</span>{% endif %}
-    {% if given_filter == '0' %}<span class="badge bg-warning-subtle text-warning border rounded-pill px-3 ms-1">Not Yet Given</span>{% endif %}
+{% if category_filter or month_filter or start_date or end_date or q or given_filter %}
+<div class="mb-3 d-flex flex-wrap align-items-center gap-1">
+    <span class="text-muted small me-1">Active Filters:</span>
+    {% if category_filter %}<span class="badge bg-primary-subtle text-primary border rounded-pill px-3">{{ category_filter }}</span>{% endif %}
+    {% if start_date %}<span class="badge bg-primary-subtle text-primary border rounded-pill px-3">From: {{ start_date }}</span>{% endif %}
+    {% if end_date %}<span class="badge bg-primary-subtle text-primary border rounded-pill px-3">To: {{ end_date }}</span>{% endif %}
+    {% if month_filter %}<span class="badge bg-primary-subtle text-primary border rounded-pill px-3">Month: {{ month_filter }}</span>{% endif %}
+    {% if q %}<span class="badge bg-primary-subtle text-primary border rounded-pill px-3">"{{ q }}"</span>{% endif %}
+    {% if given_filter == '1' %}<span class="badge bg-success-subtle text-success border rounded-pill px-3">Given</span>{% endif %}
+    {% if given_filter == '0' %}<span class="badge bg-warning-subtle text-warning border rounded-pill px-3">Not Yet Given</span>{% endif %}
 </div>
 {% endif %}
 
