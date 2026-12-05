@@ -3029,25 +3029,40 @@ def register_routes(app: Flask) -> None:
 
         all_expenses = Expense.query.all()
         months = sorted(list(set(e.date.strftime("%Y-%m") for e in all_expenses)), reverse=True)
-        if month_filter not in months and month_filter != datetime.now().strftime("%Y-%m"):
+        if month_filter not in months:
             months.insert(0, month_filter)
 
         expenses = [e for e in all_expenses if e.date.strftime("%Y-%m") == month_filter]
         
         report = {}
-        total_amount = 0
+        total_amount = 0.0
+        given_total = 0.0
+        not_given_total = 0.0
+        given_count = 0
+        not_given_count = 0
         
         for e in expenses:
             cat = e.category
             if cat not in report:
                 report[cat] = {
-                    "amount": 0,
+                    "amount": 0.0,
+                    "given_amount": 0.0,
+                    "not_given_amount": 0.0,
                     "count": 0
                 }
             
-            report[cat]["amount"] += e.amount
+            amt = e.amount or 0.0
+            report[cat]["amount"] += amt
             report[cat]["count"] += 1
-            total_amount += e.amount
+            total_amount += amt
+            if e.is_given:
+                report[cat]["given_amount"] += amt
+                given_total += amt
+                given_count += 1
+            else:
+                report[cat]["not_given_amount"] += amt
+                not_given_total += amt
+                not_given_count += 1
             
         # Add percentages and format
         for cat in report:
@@ -3059,7 +3074,12 @@ def register_routes(app: Flask) -> None:
 
         return render_template("expense_analysis_report.html", 
                                report=sorted_report, 
-                               total_amount=total_amount,
+                               total_amount=round(total_amount, 2),
+                               given_total=round(given_total, 2),
+                               not_given_total=round(not_given_total, 2),
+                               given_count=given_count,
+                               not_given_count=not_given_count,
+                               total_count=len(expenses),
                                months=months,
                                selected_month=month_filter)
 
