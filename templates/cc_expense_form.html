@@ -32,7 +32,7 @@
                         
                         <div class="col-md-6">
                             <label class="form-label text-muted small fw-bold">Date *</label>
-                            <input type="date" name="txn_date" class="form-control" required value="{{ expense.txn_date if expense else '' }}">
+                            <input type="date" name="txn_date" id="ccTxnDate" class="form-control" required value="{{ expense.txn_date if expense else default_date }}">
                         </div>
 
                         <div class="col-12">
@@ -52,7 +52,14 @@
                         
                         <div class="col-md-6">
                             <label class="form-label text-muted small fw-bold">Billing Month (YYYY-MM) *</label>
-                            <input type="month" name="billing_month" class="form-control" required value="{{ expense.billing_month if expense else '' }}">
+                            <input type="month" name="billing_month" id="ccBillingMonth" class="form-control" required value="{{ expense.billing_month if expense else default_billing_month }}">
+                            <div class="form-text small">
+                                {% if cc_start_day == 1 %}
+                                    Auto-set by calendar month
+                                {% else %}
+                                    Auto-set by cycle ({{ cc_start_day }}th – {{ cc_start_day - 1 }}th)
+                                {% endif %}
+                            </div>
                         </div>
 
                         <div class="col-12">
@@ -81,4 +88,33 @@
         </div>
     </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const ccStartDay = {{ cc_start_day or 17 }};
+    const txnDateInput = document.getElementById('ccTxnDate');
+    const billingMonthInput = document.getElementById('ccBillingMonth');
+
+    function computeBillingMonth(dateStr) {
+        if (!dateStr || dateStr.length < 10) return '';
+        const parts = dateStr.split('-').map(Number);
+        let yr = parts[0], mo = parts[1], day = parts[2];
+        if (ccStartDay > 1 && day >= ccStartDay) {
+            mo += 1;
+            if (mo > 12) {
+                mo = 1;
+                yr += 1;
+            }
+        }
+        return `${String(yr).padStart(4, '0')}-${String(mo).padStart(2, '0')}`;
+    }
+
+    if (txnDateInput && billingMonthInput) {
+        txnDateInput.addEventListener('change', function() {
+            const bm = computeBillingMonth(this.value);
+            if (bm) billingMonthInput.value = bm;
+        });
+    }
+</script>
 {% endblock %}

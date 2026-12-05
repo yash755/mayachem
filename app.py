@@ -715,6 +715,39 @@ def commit_or_rollback():
         raise
 
 
+def get_cc_cycle_start_day() -> int:
+    setting = AppSetting.query.filter_by(key="cc_billing_start_day").first()
+    if setting and setting.value:
+        try:
+            day = int(setting.value)
+            if 1 <= day <= 28:
+                return day
+        except Exception:
+            pass
+    return 17
+
+
+def compute_cc_billing_month(txn_date: date, start_day: int) -> str:
+    if start_day <= 1 or txn_date.day < start_day:
+        return f"{txn_date.year:04d}-{txn_date.month:02d}"
+    if txn_date.month == 12:
+        return f"{txn_date.year + 1:04d}-01"
+    return f"{txn_date.year:04d}-{txn_date.month + 1:02d}"
+
+
+def get_cc_cycle_range(billing_month: str, start_day: int):
+    import calendar
+    yr, mo = map(int, billing_month.split("-"))
+    if start_day <= 1:
+        last_day = calendar.monthrange(yr, mo)[1]
+        return date(yr, mo, 1), date(yr, mo, last_day)
+    if mo == 1:
+        prev_yr, prev_mo = yr - 1, 12
+    else:
+        prev_yr, prev_mo = yr, mo - 1
+    return date(prev_yr, prev_mo, start_day), date(yr, mo, start_day - 1)
+
+
 def get_vendor_dues():
 
     purchases = Purchase.query.all()
@@ -4263,8 +4296,8 @@ def register_routes(app: Flask) -> None:
             if "card" in lower_sms:
                 is_credit_card = True
 
-        txn_date = datetime.utcnow().date()
-        billing_month = txn_date.strftime("%Y-%m")
+        txn_date = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        billing_month = compute_cc_billing_month(txn_date, get_cc_cycle_start_day())
 
         if is_credit_card:
             bank = sender.upper() if sender else "Unknown"
@@ -4312,8 +4345,23 @@ def register_routes(app: Flask) -> None:
 
     @app.route("/credit-card-expenses")
     def cc_expenses_list():
-        card_filter = request.args.get("card")
-        month_filter = request.args.get("month")
+        card_filter = (request.args.get("card") or "").strip()
+        month_filter = (request.args.get("month") or "").strip()
+
+        cc_start_day = get_cc_cycle_start_day()
+        today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        current_billing_month = compute_cc_billing_month(today_ist, cc_start_day)
+        current_cycle_start, current_cycle_end = get_cc_cycle_range(current_billing_month, cc_start_day)
+
+        selected_cycle_range = None
+        default_expense_date = current_cycle_end.isoformat()
+        if month_filter:
+            try:
+                c_start, c_end = get_cc_cycle_range(month_filter, cc_start_day)
+                selected_cycle_range = (c_start, c_end)
+                default_expense_date = c_end.isoformat()
+            except Exception:
+                selected_cycle_range = None
 
         query = CreditCardExpense.query
         
@@ -4323,11 +4371,68 @@ def register_routes(app: Flask) -> None:
         if month_filter:
             query = query.filter(CreditCardExpense.billing_month == month_filter)
 
-        expenses = query.order_by(CreditCardExpense.txn_date.desc()).all()
-        total = sum(e.amount for e in expenses)
+        expenses = query.order_by(CreditCardExpense.txn_date.desc(), CreditCardExpense.id.desc()).all()
+        total = round(sum((e.amount or 0.0) for e in expenses), 2)
         categories = ExpenseCategory.query.order_by(ExpenseCategory.name).all()
 
-        return render_template("credit_card_expenses.html", expenses=expenses, total=total, card_filter=card_filter, month_filter=month_filter, categories=categories)
+        # Count how many CC rows share each linked expense_id (for consolidated badge)
+        from collections import Counter
+        linked_ids = [e.expense_id for e in expenses if e.expense_id]
+        shared_expense_counts = Counter(linked_ids)
+
+        return render_template(
+            "credit_card_expenses.html",
+            expenses=expenses,
+            total=total,
+            card_filter=card_filter,
+            month_filter=month_filter,
+            categories=categories,
+            cc_start_day=cc_start_day,
+            current_billing_month=current_billing_month,
+            current_cycle_start=current_cycle_start,
+            current_cycle_end=current_cycle_end,
+            selected_cycle_range=selected_cycle_range,
+            default_expense_date=default_expense_date,
+            shared_expense_counts=shared_expense_counts
+        )
+
+    @app.route("/credit-card-expenses/settings", methods=["POST"])
+    def cc_expenses_settings():
+        try:
+            start_day = int(request.form.get("cc_billing_start_day") or 17)
+            if start_day < 1 or start_day > 28:
+                raise ValueError("Billing cycle start day must be between 1 and 28.")
+
+            setting = AppSetting.query.filter_by(key="cc_billing_start_day").first()
+            if not setting:
+                setting = AppSetting(key="cc_billing_start_day", value=str(start_day))
+                db.session.add(setting)
+            else:
+                setting.value = str(start_day)
+
+            recalc = request.form.get("recalculate_from_enabled") == "on"
+            recalc_from_str = (request.form.get("recalculate_from_date") or "").strip()
+            updated_count = 0
+
+            if recalc and recalc_from_str:
+                from_date = _parse_date(recalc_from_str)
+                rows = CreditCardExpense.query.filter(CreditCardExpense.txn_date >= from_date).all()
+                for row in rows:
+                    new_bm = compute_cc_billing_month(row.txn_date, start_day)
+                    if row.billing_month != new_bm:
+                        row.billing_month = new_bm
+                        updated_count += 1
+
+            db.session.commit()
+            if recalc and recalc_from_str:
+                flash(f"Billing cycle saved (Day {start_day}). Updated billing month for {updated_count} CC entry(s) from {recalc_from_str} onward.", "success")
+            else:
+                flash(f"Billing cycle saved (Day {start_day}). Applies to new entries going forward.", "success")
+        except Exception as exc:
+            db.session.rollback()
+            flash(f"Error saving billing cycle settings: {exc}", "danger")
+
+        return redirect(request.referrer or url_for('cc_expenses_list'))
 
     @app.route("/credit-card-expenses/new", methods=["GET", "POST"])
     @app.route("/credit-card-expenses/<int:expense_id>/edit", methods=["GET", "POST"])
@@ -4336,6 +4441,10 @@ def register_routes(app: Flask) -> None:
         if expense_id:
             expense = CreditCardExpense.query.get_or_404(expense_id)
 
+        cc_start_day = get_cc_cycle_start_day()
+        today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        default_billing_month = compute_cc_billing_month(today_ist, cc_start_day)
+
         if request.method == "POST":
             card_bank = request.form.get("card_bank")
             card_last4 = request.form.get("card_last4")
@@ -4343,14 +4452,17 @@ def register_routes(app: Flask) -> None:
             merchant = request.form.get("merchant")
             txn_date = request.form.get("txn_date")
             category = request.form.get("category", "Uncategorized")
-            billing_month = request.form.get("billing_month")
+            billing_month = (request.form.get("billing_month") or "").strip()
             status = request.form.get("status", "unbilled")
             raw_sms = request.form.get("raw_sms")
 
             try:
                 date_obj = datetime.strptime(txn_date, "%Y-%m-%d").date()
-            except:
-                date_obj = datetime.utcnow().date()
+            except Exception:
+                date_obj = today_ist
+
+            if not billing_month:
+                billing_month = compute_cc_billing_month(date_obj, cc_start_day)
 
             if not expense:
                 expense = CreditCardExpense(source="manual")
@@ -4371,7 +4483,14 @@ def register_routes(app: Flask) -> None:
             return redirect(url_for('cc_expenses_list'))
 
         categories = ExpenseCategory.query.order_by(ExpenseCategory.name).all()
-        return render_template("cc_expense_form.html", expense=expense, categories=categories)
+        return render_template(
+            "cc_expense_form.html",
+            expense=expense,
+            categories=categories,
+            cc_start_day=cc_start_day,
+            default_date=today_ist.isoformat(),
+            default_billing_month=default_billing_month
+        )
 
     @app.route("/credit-card-expenses/<int:expense_id>/delete", methods=["POST"])
     def cc_expenses_delete(expense_id):
@@ -4400,46 +4519,127 @@ def register_routes(app: Flask) -> None:
 
     @app.route("/credit-card-expenses/bulk-copy", methods=["POST"])
     def cc_expenses_bulk_copy():
-        expense_ids = request.form.getlist("cc_expense_ids")
-        category = request.form.get("target_category")
+        raw_ids = request.form.getlist("cc_expense_ids")
+        category = (request.form.get("target_category") or "").strip()
+        expense_date_str = (request.form.get("expense_date") or "").strip()
+        combine_single = request.form.get("combine_single") == "on"
+        return_month = (request.form.get("return_month") or "").strip()
+        return_card = (request.form.get("return_card") or "").strip()
+
+        # Deduplicate IDs (in case desktop & mobile DOM both hold inputs)
+        expense_ids = []
+        seen = set()
+        for raw in raw_ids:
+            try:
+                val = int(raw)
+                if val not in seen:
+                    seen.add(val)
+                    expense_ids.append(val)
+            except Exception:
+                continue
 
         if not expense_ids or not category:
             flash("Please select at least one transaction and a category.", "warning")
-            return redirect(url_for('cc_expenses_list'))
+            return redirect(url_for('cc_expenses_list', month=return_month or None, card=return_card or None))
 
-        count = 0
+        target_date = None
+        if expense_date_str:
+            try:
+                target_date = _parse_date(expense_date_str)
+            except Exception:
+                target_date = None
+
+        valid_rows = []
         for eid in expense_ids:
-            cc_exp = CreditCardExpense.query.get(int(eid))
+            cc_exp = CreditCardExpense.query.get(eid)
             if cc_exp and not cc_exp.expense_id:
-                # Create Expense
+                valid_rows.append(cc_exp)
+
+        if not valid_rows:
+            flash("No uncopied transactions selected.", "warning")
+            return redirect(url_for('cc_expenses_list', month=return_month or None, card=return_card or None))
+
+        if combine_single:
+            total_amt = round(sum((r.amount or 0.0) for r in valid_rows), 2)
+            dates = sorted(r.txn_date for r in valid_rows if r.txn_date)
+            billing_months = sorted(set(r.billing_month for r in valid_rows if r.billing_month))
+            bm_label = ", ".join(billing_months) if billing_months else ""
+
+            if not target_date:
+                if len(billing_months) == 1:
+                    try:
+                        _, c_end = get_cc_cycle_range(billing_months[0], get_cc_cycle_start_day())
+                        target_date = c_end
+                    except Exception:
+                        target_date = dates[-1] if dates else datetime.now(ZoneInfo("Asia/Kolkata")).date()
+                else:
+                    target_date = dates[-1] if dates else datetime.now(ZoneInfo("Asia/Kolkata")).date()
+
+            if len(valid_rows) == 1:
+                r = valid_rows[0]
+                desc = f"CC: {r.merchant or 'Expense'} ({r.card_bank} x{r.card_last4}) [Swipe: {r.txn_date.strftime('%d %b')}]"
+            else:
+                date_span = f"{dates[0].strftime('%d %b')} - {dates[-1].strftime('%d %b')}" if dates else ""
+                bm_part = f" ({bm_label})" if bm_label else ""
+                span_part = f" [{date_span}]" if date_span else ""
+                desc = f"CC Bill{bm_part}: {len(valid_rows)} txns{span_part}"
+
+            e = Expense(
+                date=target_date,
+                category=category,
+                description=desc,
+                amount=total_amt,
+                mode="CC",
+                is_given=False
+            )
+            db.session.add(e)
+            db.session.flush()
+            for r in valid_rows:
+                r.expense_id = e.id
+
+            db.session.commit()
+            flash(f"Combined {len(valid_rows)} CC transaction(s) into 1 Expense (₹{total_amt:,.2f} on {target_date.strftime('%d %b %Y')}) under '{category}'.", "success")
+        else:
+            count = 0
+            for r in valid_rows:
+                row_date = target_date or r.txn_date
+                swipe_note = f" [Swipe: {r.txn_date.strftime('%d %b')}]" if row_date != r.txn_date else ""
                 e = Expense(
-                    date=cc_exp.txn_date,
+                    date=row_date,
                     category=category,
-                    description=f"CC: {cc_exp.merchant} ({cc_exp.card_bank} x{cc_exp.card_last4})",
-                    amount=cc_exp.amount,
+                    description=f"CC: {r.merchant} ({r.card_bank} x{r.card_last4}){swipe_note}",
+                    amount=r.amount,
                     mode="CC",
                     is_given=False
                 )
                 db.session.add(e)
-                db.session.flush() # get e.id
-                cc_exp.expense_id = e.id
+                db.session.flush()
+                r.expense_id = e.id
                 count += 1
-        
-        db.session.commit()
-        flash(f"Successfully copied {count} CC transactions to Expenses under category '{category}'", "success")
-        return redirect(url_for('cc_expenses_list'))
+
+            db.session.commit()
+            flash(f"Copied {count} CC transaction(s) as individual Expenses under '{category}'.", "success")
+
+        return redirect(url_for('cc_expenses_list', month=return_month or None, card=return_card or None))
 
     @app.route("/credit-card-expenses/<int:expense_id>/uncopy", methods=["POST"])
     def cc_expenses_uncopy(expense_id):
         cc_exp = CreditCardExpense.query.get_or_404(expense_id)
         if cc_exp.expense_id:
-            e = Expense.query.get(cc_exp.expense_id)
+            target_eid = cc_exp.expense_id
+            linked_cc_rows = CreditCardExpense.query.filter_by(expense_id=target_eid).all()
+            linked_count = len(linked_cc_rows)
+            for row in linked_cc_rows:
+                row.expense_id = None
+            e = Expense.query.get(target_eid)
             if e:
                 db.session.delete(e)
-            cc_exp.expense_id = None
             db.session.commit()
-            flash("Unlinked transaction from Expenses", "success")
-        return redirect(url_for('cc_expenses_list'))
+            if linked_count > 1:
+                flash(f"Unlinked {linked_count} CC transactions and removed their combined Expense.", "success")
+            else:
+                flash("Unlinked transaction from Expenses", "success")
+        return redirect(request.referrer or url_for('cc_expenses_list'))
 
     @app.route("/expenses")
     def expenses_list():
@@ -4598,6 +4798,9 @@ def register_routes(app: Flask) -> None:
     def expenses_delete(expense_id):
 
         expense = Expense.query.get_or_404(expense_id)
+
+        # Unlink any CreditCardExpense rows pointing to this Expense
+        CreditCardExpense.query.filter_by(expense_id=expense.id).update({"expense_id": None})
 
         db.session.delete(expense)
         commit_or_rollback()
