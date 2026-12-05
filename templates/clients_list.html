@@ -74,7 +74,12 @@
           <div class="d-flex align-items-center">
             <div class="client-avatar">{{ c.name[0] | upper }}</div>
             <div>
-              <div class="fw-bold">{{ c.name }}</div>
+              <div class="fw-bold">
+                {{ c.name }}
+                {% if c.is_black %}
+                  <span class="badge bg-dark ms-1" style="font-size: 0.65rem;">Black</span>
+                {% endif %}
+              </div>
               {% if not c.is_active %}
                 <span class="badge bg-secondary" style="font-size: 0.65rem;">Inactive</span>
               {% endif %}
@@ -241,6 +246,26 @@
               <div class="form-check mt-2">
                 <input class="form-check-input" type="checkbox" name="is_active" id="ecActive{{ c.id }}" {% if c.is_active %}checked{% endif %}>
                 <label class="form-check-label" for="ecActive{{ c.id }}">Active Party</label>
+              </div>
+            </div>
+            <div class="col-12">
+              <div class="p-3 bg-light rounded-3 border">
+                <div class="form-check form-switch">
+                  <input class="form-check-input" type="checkbox" name="is_black" id="ecBlack{{ c.id }}" {% if c.is_black %}checked{% endif %}>
+                  <label class="form-check-label fw-semibold" for="ecBlack{{ c.id }}">Is Black (Material without bill)</label>
+                </div>
+                <div class="mt-2 pt-2 border-top">
+                  <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="update_past_sales_black" id="ecPastBlack{{ c.id }}" onchange="document.getElementById('ecPastFrom{{ c.id }}').style.display = this.checked ? 'block' : 'none';">
+                    <label class="form-check-label small" for="ecPastBlack{{ c.id }}">
+                      Also tag past sales of this client to match "Is Black" (no amounts or stock changed)
+                    </label>
+                  </div>
+                  <div class="mt-2" id="ecPastFrom{{ c.id }}" style="display: none; max-width: 260px;">
+                    <label class="form-label small text-muted mb-1">From Date (leave blank for all)</label>
+                    <input type="date" name="update_past_sales_from" class="form-control form-control-sm">
+                  </div>
+                </div>
               </div>
             </div>
           </div>

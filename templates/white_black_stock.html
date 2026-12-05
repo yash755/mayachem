@@ -1,0 +1,329 @@
+{% extends "base.html" %}
+{% block title %}White vs. Black Stock — {{ month_label }}{% endblock %}
+
+{% block content %}
+<style>
+.wb-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+@media (max-width: 991px) {
+  .wb-summary-grid { grid-template-columns: repeat(2, 1fr); }
+}
+.wb-mobile-card {
+  background: #fff;
+  border: 1px solid #e9ecef;
+  border-left: 4px solid #0d6efd;
+  border-radius: 10px;
+  padding: 0.85rem 1rem;
+  margin-bottom: 0.75rem;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.05);
+}
+.wb-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+  background: #f8f9fa;
+  border-radius: 8px;
+  padding: 0.55rem 0.65rem;
+  margin-top: 0.5rem;
+}
+.wb-metric-grid small { font-size: 0.68rem; color: #6c757d; display: block; }
+.wb-metric-grid strong { font-size: 0.85rem; }
+@media print {
+  .d-print-none { display: none !important; }
+}
+</style>
+
+<!-- Header -->
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h3 class="fw-bold mb-0"><i class="bi bi-layers-half me-2 text-primary"></i>White vs. Black Stock</h3>
+    <small class="text-muted">Monthly product stock reconciliation for <strong>{{ month_label }}</strong></small>
+  </div>
+  <div class="d-flex flex-wrap gap-2 d-print-none">
+    <form method="get" class="d-flex align-items-center gap-2">
+      <input type="month" name="month" class="form-control form-control-sm" value="{{ month_filter }}" onchange="this.form.submit()">
+      <button type="submit" class="btn btn-sm btn-primary px-3">View</button>
+    </form>
+    <button class="btn btn-sm btn-outline-secondary" onclick="window.print()">
+      <i class="bi bi-printer me-1"></i> Print
+    </button>
+    <a href="{{ url_for('products_list') }}" class="btn btn-sm btn-outline-primary">
+      <i class="bi bi-box-seam me-1"></i> Products
+    </a>
+  </div>
+</div>
+
+<!-- Summary KPI Cards -->
+<div class="wb-summary-grid">
+  <div class="card border-0 shadow-sm rounded-3" style="border-top: 4px solid #6c757d !important;">
+    <div class="card-body py-3">
+      <small class="text-muted d-block">White Opening</small>
+      <h4 class="fw-bold mb-0 text-dark">{{ "%.1f"|format(totals.white_opening) }} <small class="fs-6 text-muted">kg</small></h4>
+    </div>
+  </div>
+  <div class="card border-0 shadow-sm rounded-3" style="border-top: 4px solid #198754 !important;">
+    <div class="card-body py-3">
+      <small class="text-muted d-block">Purchases (+) / White Sale (-)</small>
+      <div class="fw-bold small mt-1">
+        <span class="text-success">+{{ "%.1f"|format(totals.purchases) }} kg</span>
+        <span class="text-muted mx-1">/</span>
+        <span class="text-danger">-{{ "%.1f"|format(totals.white_sales) }} kg</span>
+      </div>
+    </div>
+  </div>
+  <div class="card border-0 shadow-sm rounded-3" style="border-top: 4px solid #0d6efd !important;">
+    <div class="card-body py-3">
+      <small class="text-muted d-block">White Closing</small>
+      <h4 class="fw-bold mb-0 text-primary">{{ "%.1f"|format(totals.white_closing) }} <small class="fs-6 text-muted">kg</small></h4>
+    </div>
+  </div>
+  <div class="card border-0 shadow-sm rounded-3" style="border-top: 4px solid #212529 !important;">
+    <div class="card-body py-3">
+      <small class="text-muted d-block">Black Sales ({{ month_label }})</small>
+      <h4 class="fw-bold mb-0 text-dark">-{{ "%.1f"|format(totals.black_sales) }} <small class="fs-6 text-muted">kg</small></h4>
+    </div>
+  </div>
+  <div class="card border-0 shadow-sm rounded-3" style="border-top: 4px solid #fd7e14 !important;">
+    <div class="card-body py-3">
+      <small class="text-muted d-block">Closing Post Black Sale</small>
+      <h4 class="fw-bold mb-0" style="color: #d9480f;">{{ "%.1f"|format(totals.post_black_closing) }} <small class="fs-6 text-muted">kg</small></h4>
+      <small class="text-muted" style="font-size: 0.7rem;">Physical: {{ "%.1f"|format(totals.physical_closing) }} kg</small>
+    </div>
+  </div>
+</div>
+
+<!-- Product-Wise White vs Black Table -->
+<div class="card border-0 shadow-sm rounded-3 overflow-hidden mb-4">
+  <div class="card-header bg-white py-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div>
+      <h5 class="mb-0 fw-bold"><i class="bi bi-table me-2 text-primary"></i>Product Stock Breakdown ({{ month_label }})</h5>
+      <small class="text-muted">Click the pencil icon next to any product's White Opening to set its starting White Book balance without touching physical stock.</small>
+    </div>
+  </div>
+
+  <!-- Desktop Table -->
+  <div class="table-responsive d-none d-md-block">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th class="ps-3">Product</th>
+          <th class="text-end">White Opening</th>
+          <th class="text-end text-success">Purchases (+)</th>
+          <th class="text-end text-danger">White Sale (-)</th>
+          <th class="text-end text-primary">White Closing</th>
+          <th class="text-end text-dark">Black Sale (-)</th>
+          <th class="text-end" style="color: #d9480f;">Post-Black Closing</th>
+          <th class="text-end pe-3 text-muted" title="Actual physical stock at end of month (includes prior months' black sales & wastage)">Actual Physical</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td class="ps-3 fw-semibold">
+            <a href="{{ url_for('product_stock_ledger', id=r.product.id, month=month_filter) }}" class="text-decoration-none text-dark">
+              {{ r.product.name }}
+            </a>
+          </td>
+          <td class="text-end text-nowrap">
+            <span class="fw-semibold">{{ "%.1f"|format(r.white_opening) }} kg</span>
+            <button type="button" class="btn btn-sm btn-link text-secondary p-0 ms-1 d-print-none"
+              title="Set White Opening for {{ month_label }}"
+              data-product-id="{{ r.product.id }}"
+              data-product-name="{{ r.product.name }}"
+              data-white-opening="{{ r.white_opening }}"
+              onclick="openWhiteOverrideModal(this)">
+              <i class="bi bi-pencil-square"></i>
+            </button>
+          </td>
+          <td class="text-end text-success text-nowrap">
+            {% if r.purchases > 0 %}+{{ "%.1f"|format(r.purchases) }} kg{% else %}<span class="text-muted">—</span>{% endif %}
+          </td>
+          <td class="text-end text-danger text-nowrap">
+            {% if r.white_sales > 0 %}-{{ "%.1f"|format(r.white_sales) }} kg{% else %}<span class="text-muted">—</span>{% endif %}
+          </td>
+          <td class="text-end fw-bold text-primary text-nowrap">
+            {{ "%.1f"|format(r.white_closing) }} kg
+          </td>
+          <td class="text-end fw-semibold text-dark text-nowrap">
+            {% if r.black_sales > 0 %}
+            <span class="badge bg-dark">-{{ "%.1f"|format(r.black_sales) }} kg</span>
+            {% else %}
+            <span class="text-muted fw-normal">—</span>
+            {% endif %}
+          </td>
+          <td class="text-end fw-bold text-nowrap" style="color: #d9480f;">
+            {{ "%.1f"|format(r.post_black_closing) }} kg
+          </td>
+          <td class="text-end pe-3 text-muted text-nowrap">
+            {{ "%.1f"|format(r.physical_closing) }} kg
+            {% if r.wastage > 0 %}
+            <div style="font-size: 0.7rem;" class="text-warning-emphasis">Wastage: -{{ "%.1f"|format(r.wastage) }}</div>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="8" class="text-center py-5 text-muted">No products defined yet.</td>
+        </tr>
+        {% endfor %}
+        {% if rows %}
+        <tr class="table-light fw-bold">
+          <td class="ps-3">TOTAL</td>
+          <td class="text-end">{{ "%.1f"|format(totals.white_opening) }} kg</td>
+          <td class="text-end text-success">+{{ "%.1f"|format(totals.purchases) }} kg</td>
+          <td class="text-end text-danger">-{{ "%.1f"|format(totals.white_sales) }} kg</td>
+          <td class="text-end text-primary">{{ "%.1f"|format(totals.white_closing) }} kg</td>
+          <td class="text-end text-dark">-{{ "%.1f"|format(totals.black_sales) }} kg</td>
+          <td class="text-end" style="color: #d9480f;">{{ "%.1f"|format(totals.post_black_closing) }} kg</td>
+          <td class="text-end pe-3 text-muted">{{ "%.1f"|format(totals.physical_closing) }} kg</td>
+        </tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Mobile Cards -->
+  <div class="d-block d-md-none p-2 bg-light">
+    {% for r in rows %}
+    <div class="wb-mobile-card">
+      <div class="d-flex justify-content-between align-items-center">
+        <a href="{{ url_for('product_stock_ledger', id=r.product.id, month=month_filter) }}" class="fw-bold text-dark text-decoration-none">
+          {{ r.product.name }}
+        </a>
+        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size: 0.72rem;"
+          data-product-id="{{ r.product.id }}"
+          data-product-name="{{ r.product.name }}"
+          data-white-opening="{{ r.white_opening }}"
+          onclick="openWhiteOverrideModal(this)">
+          <i class="bi bi-pencil me-1"></i>Edit Opening
+        </button>
+      </div>
+      <div class="wb-metric-grid">
+        <div>
+          <small>White Open</small>
+          <strong>{{ "%.1f"|format(r.white_opening) }} kg</strong>
+        </div>
+        <div>
+          <small>Purchases</small>
+          <strong class="text-success">+{{ "%.1f"|format(r.purchases) }} kg</strong>
+        </div>
+        <div>
+          <small>White Sale</small>
+          <strong class="text-danger">-{{ "%.1f"|format(r.white_sales) }} kg</strong>
+        </div>
+        <div>
+          <small>White Close</small>
+          <strong class="text-primary">{{ "%.1f"|format(r.white_closing) }} kg</strong>
+        </div>
+        <div>
+          <small>Black Sale</small>
+          <strong class="text-dark">-{{ "%.1f"|format(r.black_sales) }} kg</strong>
+        </div>
+        <div>
+          <small>Post-Black</small>
+          <strong style="color: #d9480f;">{{ "%.1f"|format(r.post_black_closing) }} kg</strong>
+        </div>
+      </div>
+      <div class="d-flex justify-content-between small text-muted mt-2 pt-1 border-top">
+        <span>Actual Physical: <strong>{{ "%.1f"|format(r.physical_closing) }} kg</strong></span>
+        {% if r.wastage > 0 %}<span>Wastage: -{{ "%.1f"|format(r.wastage) }} kg</span>{% endif %}
+      </div>
+    </div>
+    {% else %}
+    <div class="text-center py-4 text-muted">No products defined yet.</div>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- Black Sales Detail for Selected Month -->
+<div class="card border-0 shadow-sm rounded-3 overflow-hidden mb-4">
+  <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center">
+    <h5 class="mb-0 fw-bold"><i class="bi bi-receipt me-2 text-dark"></i>Black Sales in {{ month_label }}</h5>
+    <span class="badge bg-dark rounded-pill px-3">{{ black_sales_list|length }} sales</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th class="ps-3">Date</th>
+          <th>Client</th>
+          <th>Items</th>
+          <th class="text-end">Total Qty</th>
+          <th class="text-end">Amount</th>
+          <th class="text-end pe-3 d-print-none">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in black_sales_list %}
+        <tr>
+          <td class="ps-3 text-nowrap text-muted">{{ s.date.strftime('%d %b %Y') }}</td>
+          <td class="fw-semibold">{{ s.client_name }}</td>
+          <td class="small text-muted">
+            {% for it in s.items %}
+              <div>{{ it.product.name if it.product else 'Unlinked' }} — {{ "%.1f"|format(it.quantity_kg or 0) }} kg</div>
+            {% endfor %}
+          </td>
+          <td class="text-end fw-bold text-nowrap">{{ "%.1f"|format(s.total_qty) }} kg</td>
+          <td class="text-end fw-semibold text-primary text-nowrap">₹ {{ "{:,.2f}".format(s.total_amount()) }}</td>
+          <td class="text-end pe-3 d-print-none">
+            <a href="{{ url_for('sales_form', sale_id=s.id) }}" class="btn btn-sm btn-outline-secondary">
+              <i class="bi bi-pencil"></i> Edit
+            </a>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="6" class="text-center py-4 text-muted">No black sales recorded in {{ month_label }}.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Override White Opening Modal -->
+<div class="modal fade" id="whiteOverrideModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="post" action="{{ url_for('white_black_stock_override') }}">
+        <input type="hidden" name="month" value="{{ month_filter }}">
+        <input type="hidden" name="product_id" id="overrideProductId">
+        <div class="modal-header bg-primary text-white border-0">
+          <h5 class="modal-title fw-bold">Set White Opening Stock</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body p-4">
+          <p class="mb-3">
+            Set the <strong>White Opening Stock</strong> for <strong id="overrideProductName"></strong> at the start of <strong>{{ month_label }}</strong>.
+          </p>
+          <div class="mb-2">
+            <label class="form-label fw-semibold">White Opening Stock (kg)</label>
+            <input type="number" step="0.01" name="white_opening" id="overrideWhiteOpening" class="form-control" required>
+            <div class="form-text">
+              This updates only the parallel White Stock tracker. Your Actual Physical Stock, Sales, and Purchases remain completely untouched.
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer border-0 pt-0 p-4">
+          <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary px-4 fw-bold">Save White Opening</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script>
+function openWhiteOverrideModal(btn) {
+  document.getElementById('overrideProductId').value = btn.dataset.productId;
+  document.getElementById('overrideProductName').textContent = btn.dataset.productName;
+  document.getElementById('overrideWhiteOpening').value = btn.dataset.whiteOpening;
+  const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('whiteOverrideModal'));
+  modal.show();
+}
+</script>
+{% endblock %}

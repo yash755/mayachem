@@ -30,9 +30,9 @@
           <label class="form-label">Client</label>
           <div class="d-flex gap-2">
             <select name="client_id" id="client_id" class="form-select">
-              <option value="" {% if not sale %}selected{% endif %}>(choose client)</option>
+              <option value="" data-is-black="0" {% if not sale %}selected{% endif %}>(choose client)</option>
               {% for c in clients %}
-              <option value="{{ c.id }}" {% if sale and sale.client_name==c.name %}selected{% endif %}>{{ c.name }}
+              <option value="{{ c.id }}" data-is-black="{{ '1' if c.is_black else '0' }}" {% if sale and sale.client_name==c.name %}selected{% endif %}>{{ c.name }}{% if c.is_black %} (Black){% endif %}
               </option>
               {% endfor %}
             </select>
@@ -46,6 +46,17 @@
             </a>
           </div>
           {% endif %}
+        </div>
+
+        <!-- Is Black Checkbox (Auto-populated from selected Client, overridable) -->
+        <div class="col-md-3 d-flex align-items-end">
+          <div class="form-check form-switch p-2 ps-5 bg-light border rounded-3 w-100">
+            <input class="form-check-input" type="checkbox" name="is_black" id="is_black_checkbox"
+              {% if sale and (sale.is_black or sale.sale_type == 'black_bill') %}checked{% endif %}>
+            <label class="form-check-label fw-semibold" for="is_black_checkbox">
+              Is Black
+            </label>
+          </div>
         </div>
 
         <!-- More top-level fields -->
@@ -392,5 +403,29 @@
 </div>
 
 <script src="{{ url_for('static', filename='sales.js') }}"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const clientSelect = document.getElementById('client_id');
+  const isBlackCheck = document.getElementById('is_black_checkbox');
+  const saleTypeSelect = document.getElementById('sale_type');
+
+  if (clientSelect && isBlackCheck) {
+    clientSelect.addEventListener('change', function() {
+      const opt = this.options[this.selectedIndex];
+      if (opt && opt.dataset && typeof opt.dataset.isBlack !== 'undefined') {
+        isBlackCheck.checked = (opt.dataset.isBlack === '1');
+      }
+    });
+  }
+
+  if (saleTypeSelect && isBlackCheck) {
+    saleTypeSelect.addEventListener('change', function() {
+      if (this.value === 'black_bill') {
+        isBlackCheck.checked = true;
+      }
+    });
+  }
+});
+</script>
 
 {% endblock %}

@@ -90,6 +90,27 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
             db.session.commit()
         except Exception:
             db.session.rollback()
+
+        # Ensure white/black tracking columns exist (strictly non-destructive to existing amounts & current_stock_kg)
+        try:
+            db.session.execute(text("ALTER TABLE client ADD COLUMN is_black BOOLEAN DEFAULT 0 NOT NULL;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE sale ADD COLUMN is_black BOOLEAN DEFAULT 0 NOT NULL;"))
+            db.session.execute(text("UPDATE sale SET is_black = 1 WHERE sale_type = 'black_bill';"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE product ADD COLUMN white_stock_kg FLOAT DEFAULT 0.0 NOT NULL;"))
+            db.session.execute(text("UPDATE product SET white_stock_kg = current_stock_kg;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
         
         # Seed ExpenseCategory if empty
         if ExpenseCategory.query.count() == 0:
@@ -201,6 +222,7 @@ class Client(db.Model):
     is_vendor = db.Column(db.Boolean, default=False, nullable=False, server_default='0')
     is_other = db.Column(db.Boolean, default=False, nullable=False, server_default='0')
     is_active = db.Column(db.Boolean, default=True, nullable=False, server_default='1')
+    is_black = db.Column(db.Boolean, default=False, nullable=False, server_default='0')
 
     def __repr__(self) -> str:
         return f"<Client {self.name}>"
@@ -213,6 +235,7 @@ class Sale(db.Model):
     freight = db.Column(db.Float, nullable=False, default=0.0)
     quantity_kg = db.Column(db.Float, nullable=False, default=0.0, server_default="0.0")
     sale_type = db.Column(db.String(16), nullable=False, default="bill")
+    is_black = db.Column(db.Boolean, default=False, nullable=False, server_default='0')
 
     gst_percent = db.Column(db.Float, nullable=False, default=0.0)
 
@@ -523,11 +546,15 @@ class Product(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(160), nullable=False, unique=True)
     current_stock_kg = db.Column(db.Float, nullable=False, default=0.0)
+    white_stock_kg = db.Column(db.Float, nullable=False, default=0.0, server_default="0.0")
     min_stock_kg = db.Column(db.Float, nullable=False, default=0.0)
     valuation_rate = db.Column(db.Float, nullable=False, default=0.0)
     
     def change_stock(self, amount):
         self.current_stock_kg = round((self.current_stock_kg or 0.0) + amount, 2)
+
+    def change_white_stock(self, amount):
+        self.white_stock_kg = round((self.white_stock_kg or 0.0) + amount, 2)
 
     def __repr__(self) -> str:
         return f"<Product {self.name} {self.current_stock_kg}kg>"
@@ -1327,13 +1354,17 @@ def register_routes(app: Flask) -> None:
             is_vendor = request.form.get("is_vendor") == "on"
             is_other = request.form.get("is_other") == "on"
             is_active = request.form.get("is_active") == "on"
+            is_black = request.form.get("is_black") == "on"
+            update_past_sales = request.form.get("update_past_sales_black") == "on"
+            update_past_from_str = (request.form.get("update_past_sales_from") or "").strip()
             
             if not name:
                 flash("Client name is required", "danger")
                 return render_template("clients_form.html", client=client)
             try:
+                updated_sales_count = 0
                 if not client:
-                    client = Client(name=name, address=address, gst=gst, phone=phone, opening_balance=opening_balance, is_client=is_client, is_vendor=is_vendor, is_other=is_other, is_active=is_active)
+                    client = Client(name=name, address=address, gst=gst, phone=phone, opening_balance=opening_balance, is_client=is_client, is_vendor=is_vendor, is_other=is_other, is_active=is_active, is_black=is_black)
                     db.session.add(client)
                 else:
                     if client.name != name:
@@ -1359,8 +1390,26 @@ def register_routes(app: Flask) -> None:
                     client.is_vendor = is_vendor
                     client.is_other = is_other
                     client.is_active = is_active
+                    client.is_black = is_black
+
+                    # Optional: tag past sales' is_black flag ONLY (never touches amounts or stock)
+                    if update_past_sales:
+                        sq = Sale.query.filter_by(client_name=client.name)
+                        if update_past_from_str:
+                            try:
+                                sq = sq.filter(Sale.date >= _parse_date(update_past_from_str))
+                            except Exception:
+                                pass
+                        for s in sq.all():
+                            if bool(s.is_black) != is_black:
+                                s.is_black = is_black
+                                updated_sales_count += 1
+
                 commit_or_rollback()
-                flash("Client saved", "success")
+                if update_past_sales:
+                    flash(f"Client saved and updated Is Black flag on {updated_sales_count} past sale(s) (no amounts or stock changed).", "success")
+                else:
+                    flash("Client saved", "success")
                 return redirect(url_for("clients_list"))
             except Exception as exc:
                 flash(f"Error: {exc}", "danger")
@@ -2229,6 +2278,7 @@ def register_routes(app: Flask) -> None:
                     raise ValueError("Client is required")
 
                 freight = _to_float(request.form.get("freight"), 0.0)
+                new_is_black = (request.form.get("is_black") == "on") or (sale_type == "black_bill")
 
                 # -----------------------------
                 # Create or Update Sale
@@ -2238,15 +2288,18 @@ def register_routes(app: Flask) -> None:
                         date=date_val,
                         client_name=chosen_name,
                         freight=freight,
-                        sale_type=sale_type
+                        sale_type=sale_type,
+                        is_black=new_is_black
                     )
                     db.session.add(sale)
                     db.session.flush()
                 else:
+                    old_is_black = bool(sale.is_black) or (sale.sale_type == "black_bill")
                     sale.date = date_val
                     sale.client_name = chosen_name
                     sale.freight = freight
                     sale.sale_type = sale_type
+                    sale.is_black = new_is_black
                     
                     # Reverse stock for old items
                     for old_item in sale.items:
@@ -2256,6 +2309,8 @@ def register_routes(app: Flask) -> None:
                                 prod.change_stock(old_item.quantity_kg)
                                 adjust_batch_stock(old_item.product_id, old_item.cost_rate_per_kg or 0.0, old_item.quantity_kg)
                                 sync_product_total_stock(old_item.product_id)
+                                if not old_is_black:
+                                    prod.change_white_stock(old_item.quantity_kg)
 
                     SaleItem.query.filter_by(sale_id=sale.id).delete()
 
@@ -2364,6 +2419,8 @@ def register_routes(app: Flask) -> None:
                                 prod.change_stock(-qty_kg)
                                 adjust_batch_stock(item.product_id, item.cost_rate_per_kg or 0.0, -qty_kg)
                                 sync_product_total_stock(item.product_id)
+                                if not new_is_black:
+                                    prod.change_white_stock(-qty_kg)
 
                     sale.quantity_kg = total_qty
 
@@ -2448,6 +2505,7 @@ def register_routes(app: Flask) -> None:
     def sales_delete(sale_id):
         sale = Sale.query.get_or_404(sale_id)
         try:
+            was_black = bool(sale.is_black) or (sale.sale_type == "black_bill")
             # Reverse stock
             for item in sale.items:
                 if item.product_id:
@@ -2456,6 +2514,8 @@ def register_routes(app: Flask) -> None:
                         prod.change_stock(item.quantity_kg)
                         adjust_batch_stock(item.product_id, item.cost_rate_per_kg or 0.0, item.quantity_kg)
                         sync_product_total_stock(item.product_id)
+                        if not was_black:
+                            prod.change_white_stock(item.quantity_kg)
 
             db.session.delete(sale)
             commit_or_rollback()
@@ -2549,11 +2609,12 @@ def register_routes(app: Flask) -> None:
                         )
                         db.session.add(item)
                         
-                        # Increment stock if product linked
+                        # Increment stock if product linked (all purchases are white)
                         if item.product_id:
                             prod = Product.query.get(item.product_id)
                             if prod:
                                 prod.change_stock(qty)
+                                prod.change_white_stock(qty)
                                 adjust_batch_stock(item.product_id, item.rate_per_kg or 0.0, qty)
                                 sync_product_total_stock(item.product_id)
 
@@ -2635,6 +2696,7 @@ def register_routes(app: Flask) -> None:
                         prod = Product.query.get(old_item.product_id)
                         if prod:
                             prod.change_stock(-old_item.quantity_kg)
+                            prod.change_white_stock(-old_item.quantity_kg)
                             adjust_batch_stock(old_item.product_id, old_item.rate_per_kg or 0.0, -old_item.quantity_kg)
                             sync_product_total_stock(old_item.product_id)
 
@@ -2671,6 +2733,7 @@ def register_routes(app: Flask) -> None:
                             prod = Product.query.get(new_item.product_id)
                             if prod:
                                 prod.change_stock(qty)
+                                prod.change_white_stock(qty)
                                 adjust_batch_stock(new_item.product_id, new_item.rate_per_kg or 0.0, qty)
                                 sync_product_total_stock(new_item.product_id)
 
@@ -2725,6 +2788,7 @@ def register_routes(app: Flask) -> None:
                 prod = Product.query.get(item.product_id)
                 if prod:
                     prod.change_stock(-item.quantity_kg)
+                    prod.change_white_stock(-item.quantity_kg)
                     adjust_batch_stock(item.product_id, item.rate_per_kg or 0.0, -item.quantity_kg)
                     sync_product_total_stock(item.product_id)
 
@@ -3320,10 +3384,13 @@ def register_routes(app: Flask) -> None:
         
         new_stock = float(request.form.get("current_stock") or 0)
         new_val_rate = float(request.form.get("valuation_rate") or 0)
+        white_stock_raw = request.form.get("white_stock")
         
         p.name = request.form.get("name")
         p.min_stock_kg = float(request.form.get("min_stock") or 0)
         p.valuation_rate = new_val_rate
+        if white_stock_raw is not None and white_stock_raw.strip() != "":
+            p.white_stock_kg = round(float(white_stock_raw), 2)
         
         current_sum = sum(b.quantity_kg for b in p.batches)
         diff = new_stock - current_sum
@@ -3674,6 +3741,194 @@ def register_routes(app: Flask) -> None:
     def stock_report():
         products = Product.query.all()
         return render_template("stock_report.html", products=products)
+
+    @app.route("/reports/white-black-stock")
+    def white_black_stock_report():
+        today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        month_filter = (request.args.get("month") or "").strip() or today_ist.strftime("%Y-%m")
+        try:
+            yr, mo = map(int, month_filter.split("-"))
+            month_start = date(yr, mo, 1)
+        except Exception:
+            yr, mo = today_ist.year, today_ist.month
+            month_filter = f"{yr:04d}-{mo:02d}"
+            month_start = date(yr, mo, 1)
+
+        if mo == 12:
+            next_month_start = date(yr + 1, 1, 1)
+        else:
+            next_month_start = date(yr, mo + 1, 1)
+
+        products = Product.query.order_by(Product.name.asc()).all()
+
+        # Fetch all purchases, sales, and wastages from month_start onward in bulk
+        purchases_ge = db.session.query(PurchaseItem, Purchase).join(Purchase).filter(Purchase.date >= month_start).all()
+        sales_ge = db.session.query(SaleItem, Sale).join(Sale).filter(Sale.date >= month_start).all()
+        wastages_ge = ProductWastage.query.filter(ProductWastage.date >= month_start).all()
+
+        from collections import defaultdict
+        p_month_pur = defaultdict(float)
+        p_from_pur = defaultdict(float)
+        p_after_pur = defaultdict(float)
+
+        for item, pur in purchases_ge:
+            if not item.product_id:
+                continue
+            qty = item.quantity_kg or 0.0
+            p_from_pur[item.product_id] += qty
+            if pur.date < next_month_start:
+                p_month_pur[item.product_id] += qty
+            else:
+                p_after_pur[item.product_id] += qty
+
+        p_month_white = defaultdict(float)
+        p_from_white = defaultdict(float)
+        p_after_white = defaultdict(float)
+        p_month_black = defaultdict(float)
+        p_after_black = defaultdict(float)
+
+        month_black_sales_details = []
+        month_black_sale_ids = set()
+
+        for item, sale in sales_ge:
+            is_blk = bool(sale.is_black) or (sale.sale_type == "black_bill")
+            qty = item.quantity_kg or 0.0
+            in_month = sale.date < next_month_start
+
+            if item.product_id:
+                if is_blk:
+                    if in_month:
+                        p_month_black[item.product_id] += qty
+                    else:
+                        p_after_black[item.product_id] += qty
+                else:
+                    p_from_white[item.product_id] += qty
+                    if in_month:
+                        p_month_white[item.product_id] += qty
+                    else:
+                        p_after_white[item.product_id] += qty
+
+            if is_blk and in_month and sale.id not in month_black_sale_ids:
+                month_black_sale_ids.add(sale.id)
+                month_black_sales_details.append(sale)
+
+        month_black_sales_details.sort(key=lambda s: (s.date, s.id), reverse=True)
+
+        p_month_waste = defaultdict(float)
+        p_after_waste = defaultdict(float)
+        for w in wastages_ge:
+            qty = w.quantity_kg or 0.0
+            if w.date < next_month_start:
+                p_month_waste[w.product_id] += qty
+            else:
+                p_after_waste[w.product_id] += qty
+
+        rows = []
+        totals = {
+            "white_opening": 0.0,
+            "purchases": 0.0,
+            "white_sales": 0.0,
+            "white_closing": 0.0,
+            "black_sales": 0.0,
+            "wastage": 0.0,
+            "post_black_closing": 0.0,
+            "physical_closing": 0.0,
+            "gap": 0.0,
+        }
+
+        for p in products:
+            pid = p.id
+            cur_white = p.white_stock_kg or 0.0
+            cur_phys = p.current_stock_kg or 0.0
+
+            m_pur = round(p_month_pur[pid], 2)
+            m_white = round(p_month_white[pid], 2)
+            m_black = round(p_month_black[pid], 2)
+            m_waste = round(p_month_waste[pid], 2)
+
+            white_opening = round(cur_white - p_from_pur[pid] + p_from_white[pid], 2)
+            white_closing = round(white_opening + m_pur - m_white, 2)
+            post_black_closing = round(white_closing - m_black, 2)
+            physical_closing = round(
+                cur_phys - p_after_pur[pid] + p_after_white[pid] + p_after_black[pid] + p_after_waste[pid],
+                2
+            )
+            gap = round(white_closing - physical_closing, 2)
+
+            rows.append({
+                "product": p,
+                "white_opening": white_opening,
+                "purchases": m_pur,
+                "white_sales": m_white,
+                "white_closing": white_closing,
+                "black_sales": m_black,
+                "wastage": m_waste,
+                "post_black_closing": post_black_closing,
+                "physical_closing": physical_closing,
+                "gap": gap,
+            })
+
+            totals["white_opening"] += white_opening
+            totals["purchases"] += m_pur
+            totals["white_sales"] += m_white
+            totals["white_closing"] += white_closing
+            totals["black_sales"] += m_black
+            totals["wastage"] += m_waste
+            totals["post_black_closing"] += post_black_closing
+            totals["physical_closing"] += physical_closing
+            totals["gap"] += gap
+
+        for k in totals:
+            totals[k] = round(totals[k], 2)
+
+        month_label = month_start.strftime("%B %Y")
+
+        return render_template(
+            "white_black_stock.html",
+            rows=rows,
+            totals=totals,
+            month_filter=month_filter,
+            month_label=month_label,
+            black_sales_list=month_black_sales_details
+        )
+
+    @app.route("/reports/white-black-stock/override", methods=["POST"])
+    def white_black_stock_override():
+        month_filter = (request.form.get("month") or "").strip()
+        product_id = _to_int(request.form.get("product_id"), 0)
+        desired_opening_str = (request.form.get("white_opening") or "").strip()
+
+        p = Product.query.get_or_404(product_id)
+        try:
+            yr, mo = map(int, month_filter.split("-"))
+            month_start = date(yr, mo, 1)
+            desired_opening = float(desired_opening_str)
+
+            purchases_from = sum(
+                (item.quantity_kg or 0.0)
+                for item, _ in db.session.query(PurchaseItem, Purchase)
+                .join(Purchase)
+                .filter(PurchaseItem.product_id == p.id, Purchase.date >= month_start)
+                .all()
+            )
+            white_sales_from = sum(
+                (item.quantity_kg or 0.0)
+                for item, s in db.session.query(SaleItem, Sale)
+                .join(Sale)
+                .filter(SaleItem.product_id == p.id, Sale.date >= month_start)
+                .all()
+                if not (bool(s.is_black) or s.sale_type == "black_bill")
+            )
+
+            # Only adjusts white_stock_kg; never touches current_stock_kg or sales/purchases
+            p.white_stock_kg = round(desired_opening + purchases_from - white_sales_from, 2)
+            db.session.commit()
+            flash(f"Updated White Opening Stock for {p.name} ({month_filter}) to {desired_opening:.1f} kg (physical stock untouched).", "success")
+        except Exception as exc:
+            db.session.rollback()
+            flash(f"Error updating white stock: {exc}", "danger")
+
+        return redirect(url_for("white_black_stock_report", month=month_filter))
 
     @app.route("/reports/black-bill")
     def black_bill_report():

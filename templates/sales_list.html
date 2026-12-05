@@ -60,8 +60,8 @@
           <a href="{{ url_for('party_ledger', party_type='client', name=s.client_name) }}" class="text-decoration-none" title="View Ledger">
             {{ s.client_name }}
           </a>
-          {% if s.sale_type == 'black_bill' %}
-          <span class="badge bg-dark ms-1" style="font-size: 0.7rem;">Black Bill</span>
+          {% if s.is_black or s.sale_type == 'black_bill' %}
+          <span class="badge bg-dark ms-1" style="font-size: 0.7rem;">Black</span>
           {% endif %}
         </td>
         <td class="text-end text-muted">{{ "%.0f"|format(s.total_qty) }} <small>kg</small></td>
@@ -102,8 +102,8 @@
             <a href="{{ url_for('party_ledger', party_type='client', name=s.client_name) }}" class="text-decoration-none">
               {{ s.client_name }}
             </a>
-            {% if s.sale_type == 'black_bill' %}
-            <span class="badge bg-dark ms-1" style="font-size: 0.65rem;">Black Bill</span>
+            {% if s.is_black or s.sale_type == 'black_bill' %}
+            <span class="badge bg-dark ms-1" style="font-size: 0.65rem;">Black</span>
             {% endif %}
           </h6>
           <small class="text-muted"><i class="bi bi-calendar3 me-1"></i> {{ s.date.strftime("%d %b, %Y") }}</small>
