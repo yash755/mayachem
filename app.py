@@ -4560,12 +4560,11 @@ def register_routes(app: Flask) -> None:
             return redirect(url_for('cc_expenses_list', month=return_month or None, card=return_card or None))
 
         if combine_single:
-            total_amt = round(sum((r.amount or 0.0) for r in valid_rows), 2)
-            dates = sorted(r.txn_date for r in valid_rows if r.txn_date)
             billing_months = sorted(set(r.billing_month for r in valid_rows if r.billing_month))
             bm_label = ", ".join(billing_months) if billing_months else ""
 
             if not target_date:
+                dates = sorted(r.txn_date for r in valid_rows if r.txn_date)
                 if len(billing_months) == 1:
                     try:
                         _, c_end = get_cc_cycle_range(billing_months[0], get_cc_cycle_start_day())
@@ -4575,30 +4574,70 @@ def register_routes(app: Flask) -> None:
                 else:
                     target_date = dates[-1] if dates else datetime.now(ZoneInfo("Asia/Kolkata")).date()
 
-            if len(valid_rows) == 1:
-                r = valid_rows[0]
-                desc = f"CC: {r.merchant or 'Expense'} ({r.card_bank} x{r.card_last4}) [Swipe: {r.txn_date.strftime('%d %b')}]"
-            else:
-                date_span = f"{dates[0].strftime('%d %b')} - {dates[-1].strftime('%d %b')}" if dates else ""
-                bm_part = f" ({bm_label})" if bm_label else ""
+            # Check for an existing unpaid CC Expense for the same billing month & category to top-up/merge
+            existing_exp = None
+            if len(billing_months) == 1:
+                bm = billing_months[0]
+                existing_cc = (
+                    CreditCardExpense.query
+                    .join(Expense, CreditCardExpense.expense_id == Expense.id)
+                    .filter(
+                        CreditCardExpense.billing_month == bm,
+                        Expense.category == category,
+                        Expense.mode == "CC",
+                        Expense.is_given == False
+                    )
+                    .order_by(Expense.id.desc())
+                    .first()
+                )
+                if existing_cc:
+                    existing_exp = Expense.query.get(existing_cc.expense_id)
+
+            if existing_exp:
+                for r in valid_rows:
+                    r.expense_id = existing_exp.id
+                db.session.flush()
+
+                all_linked = CreditCardExpense.query.filter_by(expense_id=existing_exp.id).all()
+                new_total = round(sum((r.amount or 0.0) for r in all_linked), 2)
+                all_dates = sorted(r.txn_date for r in all_linked if r.txn_date)
+                date_span = f"{all_dates[0].strftime('%d %b')} - {all_dates[-1].strftime('%d %b')}" if all_dates else ""
                 span_part = f" [{date_span}]" if date_span else ""
-                desc = f"CC Bill{bm_part}: {len(valid_rows)} txns{span_part}"
 
-            e = Expense(
-                date=target_date,
-                category=category,
-                description=desc,
-                amount=total_amt,
-                mode="CC",
-                is_given=False
-            )
-            db.session.add(e)
-            db.session.flush()
-            for r in valid_rows:
-                r.expense_id = e.id
+                existing_exp.amount = new_total
+                existing_exp.date = target_date
+                existing_exp.description = f"CC Bill ({bm_label}): {len(all_linked)} txns{span_part}"
 
-            db.session.commit()
-            flash(f"Combined {len(valid_rows)} CC transaction(s) into 1 Expense (₹{total_amt:,.2f} on {target_date.strftime('%d %b %Y')}) under '{category}'.", "success")
+                db.session.commit()
+                flash(f"Added {len(valid_rows)} CC txn(s) to existing {bm_label} '{category}' bill (New Total: ₹{new_total:,.2f} across {len(all_linked)} txns).", "success")
+            else:
+                total_amt = round(sum((r.amount or 0.0) for r in valid_rows), 2)
+                dates = sorted(r.txn_date for r in valid_rows if r.txn_date)
+
+                if len(valid_rows) == 1:
+                    r = valid_rows[0]
+                    desc = f"CC: {r.merchant or 'Expense'} ({r.card_bank} x{r.card_last4}) [Swipe: {r.txn_date.strftime('%d %b')}]"
+                else:
+                    date_span = f"{dates[0].strftime('%d %b')} - {dates[-1].strftime('%d %b')}" if dates else ""
+                    bm_part = f" ({bm_label})" if bm_label else ""
+                    span_part = f" [{date_span}]" if date_span else ""
+                    desc = f"CC Bill{bm_part}: {len(valid_rows)} txns{span_part}"
+
+                e = Expense(
+                    date=target_date,
+                    category=category,
+                    description=desc,
+                    amount=total_amt,
+                    mode="CC",
+                    is_given=False
+                )
+                db.session.add(e)
+                db.session.flush()
+                for r in valid_rows:
+                    r.expense_id = e.id
+
+                db.session.commit()
+                flash(f"Combined {len(valid_rows)} CC transaction(s) into 1 Expense (₹{total_amt:,.2f} on {target_date.strftime('%d %b %Y')}) under '{category}'.", "success")
         else:
             count = 0
             for r in valid_rows:
@@ -4627,18 +4666,31 @@ def register_routes(app: Flask) -> None:
         cc_exp = CreditCardExpense.query.get_or_404(expense_id)
         if cc_exp.expense_id:
             target_eid = cc_exp.expense_id
-            linked_cc_rows = CreditCardExpense.query.filter_by(expense_id=target_eid).all()
-            linked_count = len(linked_cc_rows)
-            for row in linked_cc_rows:
-                row.expense_id = None
+            cc_exp.expense_id = None
+            db.session.flush()
+
+            remaining = CreditCardExpense.query.filter_by(expense_id=target_eid).all()
             e = Expense.query.get(target_eid)
-            if e:
-                db.session.delete(e)
-            db.session.commit()
-            if linked_count > 1:
-                flash(f"Unlinked {linked_count} CC transactions and removed their combined Expense.", "success")
+            if not remaining:
+                if e:
+                    db.session.delete(e)
+                db.session.commit()
+                flash("Unlinked transaction and removed Expense.", "success")
             else:
-                flash("Unlinked transaction from Expenses", "success")
+                if e:
+                    new_total = round(sum((r.amount or 0.0) for r in remaining), 2)
+                    e.amount = new_total
+                    if len(remaining) == 1:
+                        r = remaining[0]
+                        e.description = f"CC: {r.merchant or 'Expense'} ({r.card_bank} x{r.card_last4}) [Swipe: {r.txn_date.strftime('%d %b')}]"
+                    else:
+                        bms = sorted(set(r.billing_month for r in remaining if r.billing_month))
+                        bm_part = f" ({', '.join(bms)})" if bms else ""
+                        all_dates = sorted(r.txn_date for r in remaining if r.txn_date)
+                        span_part = f" [{all_dates[0].strftime('%d %b')} - {all_dates[-1].strftime('%d %b')}]" if all_dates else ""
+                        e.description = f"CC Bill{bm_part}: {len(remaining)} txns{span_part}"
+                db.session.commit()
+                flash(f"Removed 1 transaction from combined Expense (Updated Total: ₹{e.amount:,.2f}, {len(remaining)} txns left).", "success")
         return redirect(request.referrer or url_for('cc_expenses_list'))
 
     @app.route("/expenses")
