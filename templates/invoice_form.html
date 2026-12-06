@@ -1,0 +1,334 @@
+{% extends "invoices_base.html" %}
+{% block title %}{{ 'Edit Invoice ' ~ inv.invoice_no if inv else 'New Tax Invoice' }}{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h4 class="fw-bold mb-0">{{ 'Edit Invoice ' ~ inv.invoice_no if inv else 'Create Tax Invoice' }}</h4>
+  <a href="{{ url_for('invoices_list') }}" class="btn btn-sm btn-outline-secondary">Back to List</a>
+</div>
+
+<form method="post" id="invoiceForm">
+  <div class="row g-3">
+    <!-- Left: Buyer & Consignee -->
+    <div class="col-lg-6">
+      <div class="card border-0 shadow-sm p-3 mb-3">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h6 class="fw-bold mb-0 text-primary">Buyer (Bill to)</h6>
+          <select id="clientAutofill" class="form-select form-select-sm" style="width: 220px;" onchange="fillBuyerFromClient(this)">
+            <option value="">Auto-fill from Clients...</option>
+            {% for c in clients %}
+            <option value="{{ c.id }}"
+              data-name="{{ c.name }}"
+              data-address="{{ c.address or '' }}"
+              data-gst="{{ c.gst or '' }}">{{ c.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="row g-2">
+          <div class="col-12">
+            <label class="form-label small fw-semibold">Buyer Name *</label>
+            <input type="text" name="buyer_name" id="buyerName" class="form-control form-control-sm" value="{{ inv.buyer_name if inv else '' }}" required>
+          </div>
+          <div class="col-12">
+            <label class="form-label small fw-semibold">Address</label>
+            <textarea name="buyer_address" id="buyerAddress" rows="2" class="form-control form-control-sm">{{ inv.buyer_address if inv else '' }}</textarea>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">GSTIN / UIN</label>
+            <input type="text" name="buyer_gstin" id="buyerGstin" class="form-control form-control-sm" value="{{ inv.buyer_gstin if inv else '' }}">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold">State Name</label>
+            <input type="text" name="buyer_state" id="buyerState" class="form-control form-control-sm" value="{{ inv.buyer_state if inv else profile.state_name }}">
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small fw-semibold">Code</label>
+            <input type="text" name="buyer_state_code" id="buyerStateCode" class="form-control form-control-sm" value="{{ inv.buyer_state_code if inv else profile.state_code }}">
+          </div>
+          <div class="col-12">
+            <label class="form-label small fw-semibold">Place of Supply</label>
+            <input type="text" name="place_of_supply" id="placeOfSupply" class="form-control form-control-sm" value="{{ inv.place_of_supply if inv else profile.state_name }}">
+          </div>
+        </div>
+
+        <hr class="my-3">
+        <div class="form-check mb-2">
+          <input class="form-check-input" type="checkbox" name="same_as_buyer" id="sameAsBuyer"
+            {% if not inv or (inv.consignee_name == inv.buyer_name and inv.consignee_address == inv.buyer_address) %}checked{% endif %}
+            onchange="toggleConsignee()">
+          <label class="form-check-label fw-semibold small" for="sameAsBuyer">Consignee (Ship to) same as Buyer</label>
+        </div>
+        <div id="consigneeFields" class="row g-2" style="display: none;">
+          <div class="col-12">
+            <label class="form-label small fw-semibold">Consignee Name</label>
+            <input type="text" name="consignee_name" class="form-control form-control-sm" value="{{ inv.consignee_name if inv else '' }}">
+          </div>
+          <div class="col-12">
+            <label class="form-label small fw-semibold">Consignee Address</label>
+            <textarea name="consignee_address" rows="2" class="form-control form-control-sm">{{ inv.consignee_address if inv else '' }}</textarea>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">GSTIN / UIN</label>
+            <input type="text" name="consignee_gstin" class="form-control form-control-sm" value="{{ inv.consignee_gstin if inv else '' }}">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold">State Name</label>
+            <input type="text" name="consignee_state" class="form-control form-control-sm" value="{{ inv.consignee_state if inv else '' }}">
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small fw-semibold">Code</label>
+            <input type="text" name="consignee_state_code" class="form-control form-control-sm" value="{{ inv.consignee_state_code if inv else '' }}">
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: Invoice & Dispatch Metadata -->
+    <div class="col-lg-6">
+      <div class="card border-0 shadow-sm p-3 mb-3">
+        <h6 class="fw-bold text-primary mb-2">Invoice &amp; Dispatch Details</h6>
+        <div class="row g-2">
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold">Invoice No. *</label>
+            <input type="text" name="invoice_no" class="form-control form-control-sm" value="{{ suggested_no }}" required>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold">e-Way Bill No.</label>
+            <input type="text" name="eway_bill_no" class="form-control form-control-sm" value="{{ inv.eway_bill_no if inv else '' }}">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold">Dated *</label>
+            <input type="date" name="invoice_date" class="form-control form-control-sm" value="{{ inv.invoice_date.strftime('%Y-%m-%d') if inv else today_str }}" required>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Delivery Note</label>
+            <input type="text" name="delivery_note" class="form-control form-control-sm" value="{{ inv.delivery_note if inv else '' }}">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Mode/Terms of Payment</label>
+            <input type="text" name="mode_terms_payment" class="form-control form-control-sm" value="{{ inv.mode_terms_payment if inv else '' }}">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Reference No. &amp; Date</label>
+            <input type="text" name="reference_no_date" class="form-control form-control-sm" value="{{ inv.reference_no_date if inv else '' }}">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Other References</label>
+            <input type="text" name="other_references" class="form-control form-control-sm" value="{{ inv.other_references if inv else '' }}">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Buyer's Order No.</label>
+            <input type="text" name="buyers_order_no" class="form-control form-control-sm" value="{{ inv.buyers_order_no if inv else '' }}">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Buyer's Order Dated</label>
+            <input type="text" name="buyers_order_date" class="form-control form-control-sm" value="{{ inv.buyers_order_date if inv else '' }}">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Dispatch Doc No.</label>
+            <input type="text" name="dispatch_doc_no" class="form-control form-control-sm" value="{{ inv.dispatch_doc_no if inv else '' }}">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Delivery Note Date</label>
+            <input type="text" name="delivery_note_date" class="form-control form-control-sm" value="{{ inv.delivery_note_date if inv else '' }}">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Dispatched through</label>
+            <input type="text" name="dispatched_through" class="form-control form-control-sm" value="{{ inv.dispatched_through if inv else '' }}">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Destination</label>
+            <input type="text" name="destination" class="form-control form-control-sm" value="{{ inv.destination if inv else '' }}">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Bill of Lading/LR-RR No.</label>
+            <input type="text" name="lr_rr_no" class="form-control form-control-sm" value="{{ inv.lr_rr_no if inv else '' }}">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Motor Vehicle No.</label>
+            <input type="text" name="motor_vehicle_no" class="form-control form-control-sm" value="{{ inv.motor_vehicle_no if inv else profile.default_vehicle_no }}">
+          </div>
+          <div class="col-12">
+            <label class="form-label small fw-semibold">Terms of Delivery</label>
+            <input type="text" name="terms_of_delivery" class="form-control form-control-sm" value="{{ inv.terms_of_delivery if inv else '' }}">
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Items Table -->
+  <div class="card border-0 shadow-sm p-3 mb-3">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+      <h6 class="fw-bold text-primary mb-0">Goods / Line Items</h6>
+      <button type="button" class="btn btn-sm btn-outline-primary" onclick="addItemRow()">
+        <i class="bi bi-plus-lg me-1"></i>Add Item
+      </button>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0" id="itemsTable">
+        <thead class="table-light">
+          <tr>
+            <th style="width: 38%;">Product / Description of Goods</th>
+            <th style="width: 14%;">HSN/SAC</th>
+            <th style="width: 14%;">Quantity</th>
+            <th style="width: 12%;">Rate</th>
+            <th style="width: 10%;">per</th>
+            <th style="width: 10%;" class="text-end">Amount</th>
+            <th style="width: 2%;"></th>
+          </tr>
+        </thead>
+        <tbody id="itemsBody">
+          {% set existing_items = inv.items if inv and inv.items else [None] %}
+          {% for it in existing_items %}
+          <tr>
+            <td>
+              <select name="item_desc[]" class="form-select form-select-sm item-product" onchange="onProductSelect(this)" required>
+                <option value="">Select product...</option>
+                {% set found_in_list = namespace(ok=false) %}
+                {% for p in products %}
+                  {% if it and it.description == p.name %}{% set found_in_list.ok = true %}{% endif %}
+                  <option value="{{ p.name }}" data-hsn="{{ p.hsn_code or '' }}" {% if it and it.description == p.name %}selected{% endif %}>
+                    {{ p.name }}{% if p.hsn_code %} ({{ p.hsn_code }}){% endif %}
+                  </option>
+                {% endfor %}
+                {% if it and it.description and not found_in_list.ok %}
+                  <option value="{{ it.description }}" data-hsn="{{ it.hsn_sac or '' }}" selected>{{ it.description }}</option>
+                {% endif %}
+              </select>
+            </td>
+            <td><input type="text" name="item_hsn[]" class="form-control form-control-sm item-hsn" value="{{ it.hsn_sac if it else '' }}"></td>
+            <td><input type="number" step="0.001" name="item_qty[]" class="form-control form-control-sm item-qty" value="{{ it.quantity if it else '' }}" oninput="recalcTotals()" required></td>
+            <td><input type="number" step="0.01" name="item_rate[]" class="form-control form-control-sm item-rate" value="{{ it.rate if it else '' }}" oninput="recalcTotals()" required></td>
+            <td><input type="text" name="item_unit[]" class="form-control form-control-sm" value="{{ it.unit if it else 'KGS' }}"></td>
+            <td class="text-end fw-semibold item-amt">0.00</td>
+            <td><button type="button" class="btn btn-sm btn-link text-danger p-0" onclick="removeItemRow(this)"><i class="bi bi-x-lg"></i></button></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="row g-2 align-items-end mt-3 pt-3 border-top">
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold">Tax Type</label>
+        <select name="tax_type" id="taxType" class="form-select form-select-sm" onchange="recalcTotals()">
+          <option value="cgst_sgst" {% if not inv or inv.tax_type != 'igst' %}selected{% endif %}>CGST + SGST (Intra-state)</option>
+          <option value="igst" {% if inv and inv.tax_type == 'igst' %}selected{% endif %}>IGST (Inter-state)</option>
+        </select>
+      </div>
+      <div class="col-md-2 cgst-group">
+        <label class="form-label small fw-semibold">CGST %</label>
+        <input type="number" step="0.01" name="cgst_rate" id="cgstRate" class="form-control form-control-sm" value="{{ inv.cgst_rate if inv else 9 }}" oninput="recalcTotals()">
+      </div>
+      <div class="col-md-2 cgst-group">
+        <label class="form-label small fw-semibold">SGST %</label>
+        <input type="number" step="0.01" name="sgst_rate" id="sgstRate" class="form-control form-control-sm" value="{{ inv.sgst_rate if inv else 9 }}" oninput="recalcTotals()">
+      </div>
+      <div class="col-md-2 igst-group" style="display:none;">
+        <label class="form-label small fw-semibold">IGST %</label>
+        <input type="number" step="0.01" name="igst_rate" id="igstRate" class="form-control form-control-sm" value="{{ inv.igst_rate if inv else 18 }}" oninput="recalcTotals()">
+      </div>
+      <div class="col-md-5 text-end">
+        <div class="small text-muted">Subtotal: ₹ <span id="prevSub">0.00</span> · Tax: ₹ <span id="prevTax">0.00</span> · Round Off: <span id="prevRound">0.00</span></div>
+        <div class="fs-5 fw-bold text-primary">Grand Total: ₹ <span id="prevGrand">0.00</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="text-end">
+    <a href="{{ url_for('invoices_list') }}" class="btn btn-light px-4 me-2">Cancel</a>
+    <button type="submit" class="btn btn-primary px-5 fw-bold">Save &amp; Preview Invoice</button>
+  </div>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function fillBuyerFromClient(sel) {
+  const opt = sel.options[sel.selectedIndex];
+  if (!opt || !opt.value) return;
+  document.getElementById('buyerName').value = opt.dataset.name || '';
+  document.getElementById('buyerAddress').value = opt.dataset.address || '';
+  document.getElementById('buyerGstin').value = opt.dataset.gst || '';
+}
+
+function toggleConsignee() {
+  const checked = document.getElementById('sameAsBuyer').checked;
+  document.getElementById('consigneeFields').style.display = checked ? 'none' : 'flex';
+}
+
+const PRODUCT_OPTIONS_HTML = `
+  <option value="">Select product...</option>
+  {% for p in products %}
+  <option value="{{ p.name }}" data-hsn="{{ p.hsn_code or '' }}">{{ p.name }}{% if p.hsn_code %} ({{ p.hsn_code }}){% endif %}</option>
+  {% endfor %}
+`;
+
+function onProductSelect(sel) {
+  const opt = sel.options[sel.selectedIndex];
+  if (!opt) return;
+  const hsnInput = sel.closest('tr').querySelector('.item-hsn');
+  if (hsnInput) {
+    hsnInput.value = opt.dataset.hsn || '';
+  }
+}
+
+function addItemRow() {
+  const tr = document.createElement('tr');
+  tr.innerHTML = `
+    <td><select name="item_desc[]" class="form-select form-select-sm item-product" onchange="onProductSelect(this)" required>${PRODUCT_OPTIONS_HTML}</select></td>
+    <td><input type="text" name="item_hsn[]" class="form-control form-control-sm item-hsn"></td>
+    <td><input type="number" step="0.001" name="item_qty[]" class="form-control form-control-sm item-qty" oninput="recalcTotals()" required></td>
+    <td><input type="number" step="0.01" name="item_rate[]" class="form-control form-control-sm item-rate" oninput="recalcTotals()" required></td>
+    <td><input type="text" name="item_unit[]" class="form-control form-control-sm" value="KGS"></td>
+    <td class="text-end fw-semibold item-amt">0.00</td>
+    <td><button type="button" class="btn btn-sm btn-link text-danger p-0" onclick="removeItemRow(this)"><i class="bi bi-x-lg"></i></button></td>
+  `;
+  document.getElementById('itemsBody').appendChild(tr);
+}
+
+function removeItemRow(btn) {
+  const rows = document.querySelectorAll('#itemsBody tr');
+  if (rows.length > 1) {
+    btn.closest('tr').remove();
+    recalcTotals();
+  }
+}
+
+function recalcTotals() {
+  let sub = 0;
+  document.querySelectorAll('#itemsBody tr').forEach(tr => {
+    const q = parseFloat(tr.querySelector('.item-qty').value) || 0;
+    const r = parseFloat(tr.querySelector('.item-rate').value) || 0;
+    const amt = Math.round(q * r * 100) / 100;
+    tr.querySelector('.item-amt').textContent = amt.toFixed(2);
+    sub += amt;
+  });
+  const taxType = document.getElementById('taxType').value;
+  document.querySelectorAll('.cgst-group').forEach(el => el.style.display = taxType === 'igst' ? 'none' : '');
+  document.querySelectorAll('.igst-group').forEach(el => el.style.display = taxType === 'igst' ? '' : 'none');
+
+  let tax = 0;
+  if (taxType === 'igst') {
+    const ir = parseFloat(document.getElementById('igstRate').value) || 0;
+    tax = Math.round(sub * (ir / 100) * 100) / 100;
+  } else {
+    const cr = parseFloat(document.getElementById('cgstRate').value) || 0;
+    const sr = parseFloat(document.getElementById('sgstRate').value) || 0;
+    tax = Math.round(sub * (cr / 100) * 100) / 100 + Math.round(sub * (sr / 100) * 100) / 100;
+  }
+  const pre = Math.round((sub + tax) * 100) / 100;
+  const grand = Math.round(pre);
+  const roundOff = Math.round((grand - pre) * 100) / 100;
+
+  document.getElementById('prevSub').textContent = sub.toFixed(2);
+  document.getElementById('prevTax').textContent = tax.toFixed(2);
+  document.getElementById('prevRound').textContent = roundOff.toFixed(2);
+  document.getElementById('prevGrand').textContent = grand.toFixed(2);
+}
+
+toggleConsignee();
+recalcTotals();
+</script>
+{% endblock %}

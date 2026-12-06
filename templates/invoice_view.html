@@ -1,0 +1,472 @@
+{% extends "invoices_base.html" %}
+{% block title %}Tax Invoice {{ inv.invoice_no }}{% endblock %}
+
+{% block head_extra %}
+<style>
+  .inv-sheet {
+    background: #fff;
+    width: 210mm;
+    min-height: 287mm;
+    margin: 0 auto 24px auto;
+    padding: 8mm 10mm;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 11px;
+    color: #000;
+    line-height: 1.32;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+  }
+  .inv-header-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 3px;
+  }
+  .inv-header-bar .inv-title {
+    font-size: 14px;
+    font-weight: 700;
+    text-align: center;
+    flex: 1;
+    padding-left: 140px;
+  }
+  .inv-header-bar .inv-copy {
+    font-size: 10.5px;
+    font-style: italic;
+    text-align: right;
+    min-width: 165px;
+  }
+  .inv-box {
+    border: 1px solid #000;
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  .inv-box td, .inv-box th {
+    border: 1px solid #000;
+    padding: 3px 5px;
+    vertical-align: top;
+    word-wrap: break-word;
+  }
+  .inv-meta-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  .inv-meta-table td {
+    border-right: 1px solid #000;
+    border-bottom: 1px solid #000;
+    padding: 2px 5px;
+    height: 30px;
+    vertical-align: top;
+  }
+  .inv-meta-table td:last-child { border-right: none; }
+  .inv-meta-table tr:last-child td { border-bottom: none; }
+  .inv-lbl { font-size: 9.5px; color: #111; display: block; }
+  .inv-val { font-size: 10.5px; font-weight: 700; display: block; margin-top: 1px; }
+  .inv-party-block {
+    padding: 4px 6px;
+    border-bottom: 1px solid #000;
+  }
+  .inv-party-block:last-child { border-bottom: none; }
+  .inv-items-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid #000;
+    border-right: 1px solid #000;
+    border-bottom: 1px solid #000;
+  }
+  .inv-items-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    flex: 1;
+  }
+  .inv-items-table th {
+    border-bottom: 1px solid #000;
+    border-right: 1px solid #000;
+    padding: 3px 4px;
+    font-weight: 400;
+    text-align: center;
+    font-size: 10px;
+  }
+  .inv-items-table th:last-child { border-right: none; }
+  .inv-items-table td {
+    border-right: 1px solid #000;
+    padding: 3px 5px;
+    vertical-align: top;
+  }
+  .inv-items-table td:last-child { border-right: none; }
+  .inv-items-table tr.inv-spacer td { height: 100%; }
+  .inv-items-table tr.inv-total-row td {
+    border-top: 1px solid #000;
+    padding: 4px 5px;
+    font-weight: 700;
+  }
+  .inv-tax-label {
+    text-align: right;
+    font-weight: 700;
+    font-style: italic;
+    padding-right: 8px !important;
+  }
+  .inv-footer-box {
+    border-left: 1px solid #000;
+    border-right: 1px solid #000;
+    border-bottom: 1px solid #000;
+    padding: 4px 6px;
+  }
+  .inv-sig-table {
+    width: 100%;
+    border-collapse: collapse;
+    border-left: 1px solid #000;
+    border-right: 1px solid #000;
+    border-bottom: 1px solid #000;
+  }
+  .inv-sig-table td {
+    padding: 4px 6px;
+    vertical-align: top;
+    border-right: 1px solid #000;
+  }
+  .inv-sig-table td:last-child { border-right: none; }
+  .inv-computer-note {
+    text-align: center;
+    font-size: 9.5px;
+    margin-top: 4px;
+  }
+  .page-break {
+    page-break-before: always;
+    break-before: page;
+  }
+
+  @media print {
+    @page { size: A4 portrait; margin: 0; }
+    body { background: #fff !important; margin: 0 !important; }
+    main.container { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
+    .inv-sheet {
+      box-shadow: none !important;
+      margin: 0 !important;
+      width: 210mm !important;
+      min-height: 296mm !important;
+    }
+  }
+</style>
+{% endblock %}
+
+{% macro render_invoice_copy(copy_label, extra_class='') %}
+<div class="inv-sheet {{ extra_class }}">
+  <div class="inv-header-bar">
+    <div class="inv-title">Tax Invoice</div>
+    <div class="inv-copy">({{ copy_label }})</div>
+  </div>
+
+  <!-- Top Grid: Seller/Consignee/Buyer (left) + Invoice/Dispatch Meta (right) -->
+  <table class="inv-box">
+    <tr>
+      <td style="width: 50%; padding: 0;">
+        <!-- Seller -->
+        <div class="inv-party-block">
+          <div style="font-weight: 700; font-size: 11.5px;">{{ profile.company_name }}</div>
+          {% for line in (profile.address or '').splitlines() %}
+            {% if line.strip() %}<div>{{ line }}</div>{% endif %}
+          {% endfor %}
+          {% if profile.gstin %}<div>GSTIN/UIN: {{ profile.gstin }}</div>{% endif %}
+          {% if profile.state_name %}<div>State Name : {{ profile.state_name }}{% if profile.state_code %}, Code : {{ profile.state_code }}{% endif %}</div>{% endif %}
+          {% if profile.contact %}<div>Contact : {{ profile.contact }}</div>{% endif %}
+        </div>
+        <!-- Consignee -->
+        <div class="inv-party-block">
+          <div class="inv-lbl">Consignee (Ship to)</div>
+          <div style="font-weight: 700;">{{ inv.consignee_name }}</div>
+          {% for line in (inv.consignee_address or '').splitlines() %}
+            {% if line.strip() %}<div>{{ line }}</div>{% endif %}
+          {% endfor %}
+          {% if inv.consignee_gstin %}<div>GSTIN/UIN &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;: {{ inv.consignee_gstin }}</div>{% endif %}
+          {% if inv.consignee_state %}<div>State Name &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;: {{ inv.consignee_state }}{% if inv.consignee_state_code %}, Code : {{ inv.consignee_state_code }}{% endif %}</div>{% endif %}
+        </div>
+        <!-- Buyer -->
+        <div class="inv-party-block">
+          <div class="inv-lbl">Buyer (Bill to)</div>
+          <div style="font-weight: 700;">{{ inv.buyer_name }}</div>
+          {% for line in (inv.buyer_address or '').splitlines() %}
+            {% if line.strip() %}<div>{{ line }}</div>{% endif %}
+          {% endfor %}
+          {% if inv.buyer_gstin %}<div>GSTIN/UIN &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;: {{ inv.buyer_gstin }}</div>{% endif %}
+          {% if inv.buyer_state %}<div>State Name &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;: {{ inv.buyer_state }}{% if inv.buyer_state_code %}, Code : {{ inv.buyer_state_code }}{% endif %}</div>{% endif %}
+          {% if inv.place_of_supply %}<div>Place of Supply : {{ inv.place_of_supply }}</div>{% endif %}
+        </div>
+      </td>
+      <td style="width: 50%; padding: 0;">
+        <table class="inv-meta-table">
+          <tr>
+            <td style="width: 50%;">
+              <div style="display:flex; justify-content:space-between; gap:4px;">
+                <div><span class="inv-lbl">Invoice No.</span><span class="inv-val">{{ inv.invoice_no }}</span></div>
+                {% if inv.eway_bill_no %}
+                <div style="text-align:right;"><span class="inv-lbl">e-Way Bill No.</span><span class="inv-val" style="font-size:9.5px;">{{ inv.eway_bill_no }}</span></div>
+                {% endif %}
+              </div>
+            </td>
+            <td style="width: 50%;">
+              <span class="inv-lbl">Dated</span>
+              <span class="inv-val">{{ inv.invoice_date.strftime('%-d-%b-%y') }}</span>
+            </td>
+          </tr>
+          <tr>
+            <td>
+              <span class="inv-lbl">Delivery Note</span>
+              <span class="inv-val">{{ inv.delivery_note or '' }}</span>
+            </td>
+            <td>
+              <span class="inv-lbl">Mode/Terms of Payment</span>
+              <span class="inv-val">{{ inv.mode_terms_payment or '' }}</span>
+            </td>
+          </tr>
+          <tr>
+            <td>
+              <span class="inv-lbl">Reference No. &amp; Date.</span>
+              <span class="inv-val">{{ inv.reference_no_date or '' }}</span>
+            </td>
+            <td>
+              <span class="inv-lbl">Other References</span>
+              <span class="inv-val">{{ inv.other_references or '' }}</span>
+            </td>
+          </tr>
+          <tr>
+            <td>
+              <span class="inv-lbl">Buyer's Order No.</span>
+              <span class="inv-val">{{ inv.buyers_order_no or '' }}</span>
+            </td>
+            <td>
+              <span class="inv-lbl">Dated</span>
+              <span class="inv-val">{{ inv.buyers_order_date or '' }}</span>
+            </td>
+          </tr>
+          <tr>
+            <td>
+              <span class="inv-lbl">Dispatch Doc No.</span>
+              <span class="inv-val">{{ inv.dispatch_doc_no or '' }}</span>
+            </td>
+            <td>
+              <span class="inv-lbl">Delivery Note Date</span>
+              <span class="inv-val">{{ inv.delivery_note_date or '' }}</span>
+            </td>
+          </tr>
+          <tr>
+            <td>
+              <span class="inv-lbl">Dispatched through</span>
+              <span class="inv-val">{{ inv.dispatched_through or '' }}</span>
+            </td>
+            <td>
+              <span class="inv-lbl">Destination</span>
+              <span class="inv-val">{{ inv.destination or '' }}</span>
+            </td>
+          </tr>
+          <tr>
+            <td>
+              <span class="inv-lbl">Bill of Lading/LR-RR No.</span>
+              <span class="inv-val">{{ inv.lr_rr_no or '' }}</span>
+            </td>
+            <td>
+              <span class="inv-lbl">Motor Vehicle No.</span>
+              <span class="inv-val">{{ inv.motor_vehicle_no or '' }}</span>
+            </td>
+          </tr>
+          <tr>
+            <td colspan="2" style="height: 62px;">
+              <span class="inv-lbl">Terms of Delivery</span>
+              <span class="inv-val" style="font-weight: 400;">{{ inv.terms_of_delivery or '' }}</span>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+
+  <!-- Items + Tax Table -->
+  <div class="inv-items-wrap">
+    <table class="inv-items-table">
+      <thead>
+        <tr>
+          <th style="width: 5%;">Sl<br>No.</th>
+          <th style="width: 47%;">Description of Goods</th>
+          <th style="width: 10%;">HSN/SAC</th>
+          <th style="width: 13%;">Quantity</th>
+          <th style="width: 8%;">Rate</th>
+          <th style="width: 5%;">per</th>
+          <th style="width: 12%;">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for it in inv.items %}
+        <tr>
+          <td style="text-align: center;">{{ loop.index }}</td>
+          <td style="font-weight: 700;">{{ it.description }}</td>
+          <td style="text-align: center;">{{ it.hsn_sac or '' }}</td>
+          <td style="text-align: right; font-weight: 700; white-space: nowrap;">{{ fmt_inr(it.quantity, 3) }} {{ it.unit }}</td>
+          <td style="text-align: right;">{{ "%.2f"|format(it.rate) }}</td>
+          <td style="text-align: center;">{{ it.unit }}</td>
+          <td style="text-align: right; font-weight: 700;">{{ fmt_inr(it.amount, 2) }}</td>
+        </tr>
+        {% endfor %}
+
+        <!-- Tax Lines -->
+        {% if inv.tax_type == 'igst' %}
+        <tr>
+          <td></td>
+          <td class="inv-tax-label" style="padding-top: 14px;">IGST {{ "%g"|format(inv.igst_rate) }}%</td>
+          <td></td>
+          <td></td>
+          <td style="text-align: right; padding-top: 14px;">{{ "%g"|format(inv.igst_rate) }}</td>
+          <td style="text-align: center; padding-top: 14px;">%</td>
+          <td style="text-align: right; font-weight: 700; padding-top: 14px;">{{ fmt_inr(inv.igst_amount, 2) }}</td>
+        </tr>
+        {% else %}
+        <tr>
+          <td></td>
+          <td class="inv-tax-label" style="padding-top: 14px;">CGST {{ "%g"|format(inv.cgst_rate) }}%</td>
+          <td></td>
+          <td></td>
+          <td style="text-align: right; padding-top: 14px;">{{ "%g"|format(inv.cgst_rate) }}</td>
+          <td style="text-align: center; padding-top: 14px;">%</td>
+          <td style="text-align: right; font-weight: 700; padding-top: 14px;">{{ fmt_inr(inv.cgst_amount, 2) }}</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td class="inv-tax-label">SGST {{ "%g"|format(inv.sgst_rate) }}%</td>
+          <td></td>
+          <td></td>
+          <td style="text-align: right;">{{ "%g"|format(inv.sgst_rate) }}</td>
+          <td style="text-align: center;">%</td>
+          <td style="text-align: right; font-weight: 700;">{{ fmt_inr(inv.sgst_amount, 2) }}</td>
+        </tr>
+        {% endif %}
+        {% if inv.round_off != 0 %}
+        <tr>
+          <td></td>
+          <td class="inv-tax-label">Round Off</td>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td style="text-align: right; font-weight: 700;">{{ "%.2f"|format(inv.round_off) }}</td>
+        </tr>
+        {% endif %}
+
+        <!-- Vertical filler -->
+        <tr class="inv-spacer">
+          <td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+        </tr>
+
+        <!-- Total Row -->
+        <tr class="inv-total-row">
+          <td></td>
+          <td style="text-align: right; font-weight: 400;">Total</td>
+          <td></td>
+          <td style="text-align: right; white-space: nowrap;">{{ fmt_inr(inv.total_qty, 3) }} {{ inv.items[0].unit if inv.items else 'KGS' }}</td>
+          <td></td>
+          <td></td>
+          <td style="text-align: right; white-space: nowrap; font-size: 11.5px;">₹ {{ fmt_inr(inv.grand_total, 2) }}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Amount in Words + Declaration + Bank Details -->
+  <div class="inv-footer-box">
+    <div style="display:flex; justify-content:space-between;">
+      <span class="inv-lbl">Amount Chargeable (in words)</span>
+      <span style="font-style: italic; font-size: 9.5px;">E. &amp; O.E</span>
+    </div>
+    <div style="font-weight: 700; margin-bottom: 8px;">{{ amount_words }}</div>
+
+    <div style="display:flex; gap: 10px;">
+      <div style="flex: 1;">
+        <div style="text-decoration: underline; font-size: 10px;">Declaration</div>
+        <div style="font-size: 10px;">{{ profile.declaration }}</div>
+      </div>
+      <div style="flex: 1;">
+        <div style="font-size: 10px;">Company's Bank Details</div>
+        <table style="width:100%; font-size: 10px; border-collapse: collapse;">
+          {% if profile.bank_holder %}<tr><td style="width: 38%;">A/c Holder's Name</td><td>: <strong>{{ profile.bank_holder }}</strong></td></tr>{% endif %}
+          {% if profile.bank_name %}<tr><td>Bank Name</td><td>: <strong>{{ profile.bank_name }}</strong></td></tr>{% endif %}
+          {% if profile.bank_account %}<tr><td>A/c No.</td><td>: <strong>{{ profile.bank_account }}</strong></td></tr>{% endif %}
+          {% if profile.bank_branch_ifsc %}<tr><td>Branch &amp; IFS Code</td><td>: <strong>{{ profile.bank_branch_ifsc }}</strong></td></tr>{% endif %}
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Signatures -->
+  <table class="inv-sig-table">
+    <tr>
+      <td style="width: 50%; height: 52px;">
+        <div style="font-size: 10px;">Customer's Seal and Signature</div>
+      </td>
+      <td style="width: 50%; text-align: right;">
+        <div style="font-weight: 700; font-size: 10px;">for {{ profile.company_name }}</div>
+        <div style="margin-top: 26px; font-size: 10px;">Authorised Signatory</div>
+      </td>
+    </tr>
+  </table>
+  <div class="inv-computer-note">This is a Computer Generated Invoice</div>
+</div>
+{% endmacro %}
+
+{% block content %}
+<!-- Action Bar (hidden on print) -->
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 d-print-none">
+  <a href="{{ url_for('invoices_list') }}" class="btn btn-sm btn-outline-secondary">
+    <i class="bi bi-arrow-left me-1"></i>All Invoices
+  </a>
+  <div class="d-flex flex-wrap gap-2">
+    <button type="button" class="btn btn-sm btn-primary" onclick="window.print()">
+      <i class="bi bi-printer me-1"></i>Print (2 Copies)
+    </button>
+    <button type="button" class="btn btn-sm btn-success" id="downloadPdfBtn" onclick="downloadInvoicePdf()">
+      <i class="bi bi-file-earmark-pdf me-1"></i>Download PDF
+    </button>
+    {% if is_admin %}
+    <a href="{{ url_for('invoice_form', inv_id=inv.id) }}" class="btn btn-sm btn-outline-dark">
+      <i class="bi bi-pencil me-1"></i>Edit
+    </a>
+    {% endif %}
+  </div>
+</div>
+
+<!-- 2-Page Invoice Container -->
+<div id="invoicePdfRoot">
+  {{ render_invoice_copy('ORIGINAL FOR RECIPIENT') }}
+  {{ render_invoice_copy('DUPLICATE FOR TRANSPORTER', 'page-break') }}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+<script>
+function downloadInvoicePdf() {
+  const btn = document.getElementById('downloadPdfBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<i class="bi bi-hourglass-split me-1"></i>Generating PDF...';
+  const el = document.getElementById('invoicePdfRoot');
+  const safeName = 'Invoice_{{ inv.invoice_no }}'.replace(/[^A-Za-z0-9_-]/g, '_') + '.pdf';
+  const opt = {
+    margin: 0,
+    filename: safeName,
+    image: { type: 'jpeg', quality: 0.98 },
+    html2canvas: { scale: 2, useCORS: true },
+    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+    pagebreak: { mode: ['css', 'legacy'] }
+  };
+  html2pdf().set(opt).from(el).save().then(() => {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="bi bi-file-earmark-pdf me-1"></i>Download PDF';
+  }).catch(() => {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="bi bi-file-earmark-pdf me-1"></i>Download PDF';
+    window.print();
+  });
+}
+</script>
+{% endblock %}

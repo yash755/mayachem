@@ -135,6 +135,12 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
             db.session.commit()
         except Exception:
             db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE product ADD COLUMN hsn_code VARCHAR(32);"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
         
         # Seed ExpenseCategory if empty
         if ExpenseCategory.query.count() == 0:
@@ -575,6 +581,7 @@ class Product(db.Model):
     white_stock_kg = db.Column(db.Float, nullable=False, default=0.0, server_default="0.0")
     min_stock_kg = db.Column(db.Float, nullable=False, default=0.0)
     valuation_rate = db.Column(db.Float, nullable=False, default=0.0)
+    hsn_code = db.Column(db.String(32), nullable=True)
     
     def change_stock(self, amount):
         self.current_stock_kg = round((self.current_stock_kg or 0.0) + amount, 2)
@@ -616,6 +623,67 @@ class QuickSaleEntry(db.Model):
     @property
     def display_note(self) -> str:
         return self.note or self.client_name or ""
+
+
+class TaxInvoice(db.Model):
+    """Independent GST Tax Invoice (Tally-style). Never touches stock, sales, or ledgers."""
+    id = db.Column(db.Integer, primary_key=True)
+    invoice_no = db.Column(db.String(64), nullable=False, unique=True)
+    invoice_date = db.Column(db.Date, nullable=False)
+    eway_bill_no = db.Column(db.String(64), nullable=True)
+    delivery_note = db.Column(db.String(120), nullable=True)
+    mode_terms_payment = db.Column(db.String(120), nullable=True)
+    reference_no_date = db.Column(db.String(120), nullable=True)
+    other_references = db.Column(db.String(120), nullable=True)
+    buyers_order_no = db.Column(db.String(120), nullable=True)
+    buyers_order_date = db.Column(db.String(64), nullable=True)
+    dispatch_doc_no = db.Column(db.String(120), nullable=True)
+    delivery_note_date = db.Column(db.String(64), nullable=True)
+    dispatched_through = db.Column(db.String(160), nullable=True)
+    destination = db.Column(db.String(160), nullable=True)
+    lr_rr_no = db.Column(db.String(160), nullable=True)
+    motor_vehicle_no = db.Column(db.String(64), nullable=True)
+    terms_of_delivery = db.Column(db.Text, nullable=True)
+
+    consignee_name = db.Column(db.String(200), nullable=False, default="")
+    consignee_address = db.Column(db.Text, nullable=True)
+    consignee_gstin = db.Column(db.String(32), nullable=True)
+    consignee_state = db.Column(db.String(80), nullable=True)
+    consignee_state_code = db.Column(db.String(10), nullable=True)
+
+    buyer_name = db.Column(db.String(200), nullable=False, default="")
+    buyer_address = db.Column(db.Text, nullable=True)
+    buyer_gstin = db.Column(db.String(32), nullable=True)
+    buyer_state = db.Column(db.String(80), nullable=True)
+    buyer_state_code = db.Column(db.String(10), nullable=True)
+    place_of_supply = db.Column(db.String(80), nullable=True)
+
+    tax_type = db.Column(db.String(16), nullable=False, default="cgst_sgst")  # cgst_sgst or igst
+    cgst_rate = db.Column(db.Float, nullable=False, default=9.0)
+    sgst_rate = db.Column(db.Float, nullable=False, default=9.0)
+    igst_rate = db.Column(db.Float, nullable=False, default=18.0)
+
+    subtotal = db.Column(db.Float, nullable=False, default=0.0)
+    cgst_amount = db.Column(db.Float, nullable=False, default=0.0)
+    sgst_amount = db.Column(db.Float, nullable=False, default=0.0)
+    igst_amount = db.Column(db.Float, nullable=False, default=0.0)
+    round_off = db.Column(db.Float, nullable=False, default=0.0)
+    grand_total = db.Column(db.Float, nullable=False, default=0.0)
+    total_qty = db.Column(db.Float, nullable=False, default=0.0)
+
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    items = db.relationship("TaxInvoiceItem", backref="invoice", cascade="all, delete-orphan")
+
+
+class TaxInvoiceItem(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    invoice_id = db.Column(db.Integer, db.ForeignKey("tax_invoice.id"), nullable=False)
+    description = db.Column(db.String(240), nullable=False)
+    hsn_sac = db.Column(db.String(32), nullable=True)
+    quantity = db.Column(db.Float, nullable=False, default=0.0)
+    rate = db.Column(db.Float, nullable=False, default=0.0)
+    unit = db.Column(db.String(16), nullable=False, default="KGS")
+    amount = db.Column(db.Float, nullable=False, default=0.0)
 
 
 class ProductWastage(db.Model):
@@ -837,6 +905,126 @@ def _set_app_setting(key: str, value: str) -> None:
         db.session.add(setting)
     else:
         setting.value = value
+
+
+def format_indian_number(value, decimals: int = 2) -> str:
+    """Format number with Indian commas: 327483.0 -> '3,27,483.00'."""
+    try:
+        num = float(value or 0.0)
+    except Exception:
+        num = 0.0
+    neg = num < 0
+    num = abs(num)
+    s = f"{num:.{decimals}f}"
+    int_part, dot, dec_part = s.partition(".")
+    if len(int_part) > 3:
+        last3 = int_part[-3:]
+        rest = int_part[:-3]
+        groups = []
+        while len(rest) > 2:
+            groups.append(rest[-2:])
+            rest = rest[:-2]
+        if rest:
+            groups.append(rest)
+        groups.reverse()
+        int_part = ",".join(groups) + "," + last3
+    out = f"{int_part}{dot}{dec_part}" if decimals > 0 else int_part
+    return f"-{out}" if neg else out
+
+
+def amount_to_indian_words(amount) -> str:
+    """Convert numeric INR amount to Tally-style Indian words: 'INR Three Lakh ... Only'."""
+    ones = [
+        "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
+        "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
+        "Seventeen", "Eighteen", "Nineteen",
+    ]
+    tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"]
+
+    def _two(n: int) -> str:
+        if n < 20:
+            return ones[n]
+        return (tens[n // 10] + (" " + ones[n % 10] if n % 10 else "")).strip()
+
+    def _convert(n: int) -> str:
+        if n == 0:
+            return "Zero"
+        parts = []
+        crore, n = divmod(n, 10000000)
+        if crore:
+            parts.append(f"{_convert(crore)} Crore")
+        lakh, n = divmod(n, 100000)
+        if lakh:
+            parts.append(f"{_two(lakh)} Lakh")
+        thousand, n = divmod(n, 1000)
+        if thousand:
+            parts.append(f"{_two(thousand)} Thousand")
+        hundred, n = divmod(n, 100)
+        if hundred:
+            parts.append(f"{ones[hundred]} Hundred")
+        if n:
+            parts.append(_two(n))
+        return " ".join(parts)
+
+    try:
+        val = round(abs(float(amount or 0.0)), 2)
+    except Exception:
+        val = 0.0
+    rupees = int(val)
+    paise = int(round((val - rupees) * 100))
+    if paise == 100:
+        rupees += 1
+        paise = 0
+    words = f"INR {_convert(rupees)}"
+    if paise > 0:
+        words += f" and {_two(paise)} Paise"
+    return f"{words} Only"
+
+
+DEFAULT_INVOICE_PROFILE = {
+    "company_name": "MAYA CHEM",
+    "address": "",
+    "gstin": "",
+    "state_name": "Uttar Pradesh",
+    "state_code": "09",
+    "contact": "",
+    "bank_holder": "",
+    "bank_name": "",
+    "bank_account": "",
+    "bank_branch_ifsc": "",
+    "default_vehicle_no": "",
+    "declaration": "We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.",
+}
+
+
+def _get_invoice_profile() -> dict:
+    import json as _json
+    raw = _get_app_setting("invoice_seller_profile", "")
+    profile = dict(DEFAULT_INVOICE_PROFILE)
+    if raw:
+        try:
+            profile.update(_json.loads(raw))
+        except Exception:
+            pass
+    return profile
+
+
+def _save_invoice_profile(data: dict) -> None:
+    import json as _json
+    _set_app_setting("invoice_seller_profile", _json.dumps(data))
+
+
+def _suggest_next_invoice_no(inv_date: date) -> str:
+    """Suggest Indian FY invoice number like 2026-27/01."""
+    fy_start = inv_date.year if inv_date.month >= 4 else inv_date.year - 1
+    prefix = f"{fy_start}-{str(fy_start + 1)[-2:]}/"
+    existing = TaxInvoice.query.filter(TaxInvoice.invoice_no.like(f"{prefix}%")).all()
+    max_seq = 0
+    for inv in existing:
+        tail = inv.invoice_no[len(prefix):]
+        if tail.isdigit():
+            max_seq = max(max_seq, int(tail))
+    return f"{prefix}{max_seq + 1:02d}"
 
 
 def compute_party_trends():
@@ -1113,11 +1301,30 @@ def register_routes(app: Flask) -> None:
     @app.before_request
     def _require_login():
         # allow login, static, sms ingest, and bearer-token-protected MCP endpoint without session cookie
-        open_endpoints = {"login", "static", "api_sms_ingest", "mcp.mcp_endpoint"}
+        open_endpoints = {"login", "invoices_login", "logout", "static", "api_sms_ingest", "mcp.mcp_endpoint"}
         if request.endpoint in open_endpoints:
             return
-        if not session.get("user"):
-            return redirect(url_for("login"))
+        # Admin logged in via existing /login has full access to everything
+        if session.get("user"):
+            return
+        # CA logged in via /invoices/login is strictly locked to read-only /invoices view
+        if session.get("user_role") == "ca":
+            path = request.path or "/"
+            is_allowed_ca = (
+                (request.method == "GET" and path in ("/invoices", "/invoices/"))
+                or (
+                    request.method == "GET"
+                    and path.startswith("/invoices/")
+                    and path.rstrip("/").split("/")[-1].isdigit()
+                )
+            )
+            if not is_allowed_ca:
+                flash("CA account has read-only access to Tax Invoices only.", "warning")
+                return redirect(url_for("invoices_list"))
+            return
+        if (request.path or "").startswith("/invoices"):
+            return redirect(url_for("invoices_login"))
+        return redirect(url_for("login"))
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
@@ -1134,8 +1341,9 @@ def register_routes(app: Flask) -> None:
 
     @app.route("/logout")
     def logout():
+        was_ca = session.get("user_role") == "ca" and not session.get("user")
         session.clear()
-        return redirect(url_for("login"))
+        return redirect(url_for("invoices_login" if was_ca else "login"))
 
     def get_current_fy(date_obj=None):
         if not date_obj:
@@ -3582,8 +3790,9 @@ def register_routes(app: Flask) -> None:
             name = request.form.get("name")
             min_stock = float(request.form.get("min_stock") or 0)
             val_rate = float(request.form.get("valuation_rate") or 0)
+            hsn_code = (request.form.get("hsn_code") or "").strip()
             if name:
-                p = Product(name=name, min_stock_kg=min_stock, valuation_rate=val_rate)
+                p = Product(name=name, min_stock_kg=min_stock, valuation_rate=val_rate, hsn_code=hsn_code or None)
                 db.session.add(p)
                 db.session.commit()
                 flash(f"Product {name} added", "success")
@@ -3601,6 +3810,7 @@ def register_routes(app: Flask) -> None:
         white_stock_raw = request.form.get("white_stock")
         
         p.name = request.form.get("name")
+        p.hsn_code = (request.form.get("hsn_code") or "").strip() or None
         p.min_stock_kg = float(request.form.get("min_stock") or 0)
         p.valuation_rate = new_val_rate
         if white_stock_raw is not None and white_stock_raw.strip() != "":
@@ -6111,6 +6321,250 @@ def register_cli(app: Flask) -> None:
             return redirect(url_for("twilio_test"))
             
         return render_template("twilio_test.html")
+
+    # -------------------------------------------------------------------------
+    # CA Login (Read-Only Tax Invoices Portal)
+    # -------------------------------------------------------------------------
+    @app.route("/invoices/login", methods=["GET", "POST"])
+    def invoices_login():
+        if session.get("user"):
+            return redirect(url_for("invoices_list"))
+        if request.method == "POST":
+            password = (request.form.get("password") or "").strip()
+            ca_pw = os.environ.get("CA_PASSWORD") or _get_app_setting("auth_ca_password", "ca123")
+            if password == ca_pw:
+                session.permanent = True
+                session["user_role"] = "ca"
+                return redirect(url_for("invoices_list"))
+            flash("Invalid CA password.", "danger")
+        return render_template("login.html", is_invoice_portal=True, next_url="")
+
+    # -------------------------------------------------------------------------
+    # Independent Tax Invoice Module (Tally-style Print + PDF, CA Read-Only)
+    # -------------------------------------------------------------------------
+    @app.route("/invoices")
+    def invoices_list():
+        month_filter = (request.args.get("month") or "").strip()
+        q = (request.args.get("q") or "").strip()
+        query = TaxInvoice.query
+        if month_filter:
+            try:
+                yr, mo = map(int, month_filter.split("-"))
+                m_start = date(yr, mo, 1)
+                m_end = date(yr + 1, 1, 1) if mo == 12 else date(yr, mo + 1, 1)
+                query = query.filter(TaxInvoice.invoice_date >= m_start, TaxInvoice.invoice_date < m_end)
+            except Exception:
+                pass
+        if q:
+            like = f"%{q}%"
+            query = query.filter(
+                db.or_(
+                    TaxInvoice.invoice_no.ilike(like),
+                    TaxInvoice.buyer_name.ilike(like),
+                    TaxInvoice.consignee_name.ilike(like),
+                    TaxInvoice.eway_bill_no.ilike(like),
+                )
+            )
+        invoices = query.order_by(TaxInvoice.invoice_date.desc(), TaxInvoice.id.desc()).all()
+        total_amount = round(sum(i.grand_total or 0.0 for i in invoices), 2)
+        return render_template(
+            "invoices_list.html",
+            invoices=invoices,
+            month_filter=month_filter,
+            q=q,
+            total_amount=total_amount,
+            fmt_inr=format_indian_number,
+            is_admin=bool(session.get("user")),
+            profile=_get_invoice_profile(),
+            admin_pw_set=bool(_get_app_setting("auth_admin_password", "")),
+            ca_pw_set=bool(_get_app_setting("auth_ca_password", "")),
+        )
+
+    @app.route("/invoices/new", methods=["GET", "POST"])
+    @app.route("/invoices/<int:inv_id>/edit", methods=["GET", "POST"])
+    def invoice_form(inv_id=None):
+        inv = TaxInvoice.query.get_or_404(inv_id) if inv_id else None
+        clients = Client.query.filter_by(is_active=True, is_client=True).order_by(Client.name.asc()).all()
+        products = Product.query.order_by(Product.name.asc()).all()
+        today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        profile = _get_invoice_profile()
+
+        if request.method == "POST":
+            try:
+                inv_no = (request.form.get("invoice_no") or "").strip()
+                inv_date = _parse_date(request.form.get("invoice_date") or "")
+                if not inv_no:
+                    raise ValueError("Invoice No. is required.")
+
+                dup = TaxInvoice.query.filter(TaxInvoice.invoice_no == inv_no)
+                if inv:
+                    dup = dup.filter(TaxInvoice.id != inv.id)
+                if dup.first():
+                    raise ValueError(f"Invoice No. '{inv_no}' already exists.")
+
+                if not inv:
+                    inv = TaxInvoice(invoice_no=inv_no, invoice_date=inv_date)
+                    db.session.add(inv)
+                else:
+                    inv.invoice_no = inv_no
+                    inv.invoice_date = inv_date
+
+                inv.eway_bill_no = (request.form.get("eway_bill_no") or "").strip()
+                inv.delivery_note = (request.form.get("delivery_note") or "").strip()
+                inv.mode_terms_payment = (request.form.get("mode_terms_payment") or "").strip()
+                inv.reference_no_date = (request.form.get("reference_no_date") or "").strip()
+                inv.other_references = (request.form.get("other_references") or "").strip()
+                inv.buyers_order_no = (request.form.get("buyers_order_no") or "").strip()
+                inv.buyers_order_date = (request.form.get("buyers_order_date") or "").strip()
+                inv.dispatch_doc_no = (request.form.get("dispatch_doc_no") or "").strip()
+                inv.delivery_note_date = (request.form.get("delivery_note_date") or "").strip()
+                inv.dispatched_through = (request.form.get("dispatched_through") or "").strip()
+                inv.destination = (request.form.get("destination") or "").strip()
+                inv.lr_rr_no = (request.form.get("lr_rr_no") or "").strip()
+                inv.motor_vehicle_no = (request.form.get("motor_vehicle_no") or "").strip()
+                inv.terms_of_delivery = (request.form.get("terms_of_delivery") or "").strip()
+
+                inv.buyer_name = (request.form.get("buyer_name") or "").strip()
+                inv.buyer_address = (request.form.get("buyer_address") or "").strip()
+                inv.buyer_gstin = (request.form.get("buyer_gstin") or "").strip().upper()
+                inv.buyer_state = (request.form.get("buyer_state") or "").strip()
+                inv.buyer_state_code = (request.form.get("buyer_state_code") or "").strip()
+                inv.place_of_supply = (request.form.get("place_of_supply") or inv.buyer_state or "").strip()
+
+                same_as_buyer = request.form.get("same_as_buyer") == "on"
+                if same_as_buyer:
+                    inv.consignee_name = inv.buyer_name
+                    inv.consignee_address = inv.buyer_address
+                    inv.consignee_gstin = inv.buyer_gstin
+                    inv.consignee_state = inv.buyer_state
+                    inv.consignee_state_code = inv.buyer_state_code
+                else:
+                    inv.consignee_name = (request.form.get("consignee_name") or "").strip() or inv.buyer_name
+                    inv.consignee_address = (request.form.get("consignee_address") or "").strip()
+                    inv.consignee_gstin = (request.form.get("consignee_gstin") or "").strip().upper()
+                    inv.consignee_state = (request.form.get("consignee_state") or "").strip()
+                    inv.consignee_state_code = (request.form.get("consignee_state_code") or "").strip()
+
+                if not inv.buyer_name:
+                    raise ValueError("Buyer Name is required.")
+
+                tax_type = (request.form.get("tax_type") or "cgst_sgst").strip()
+                inv.tax_type = "igst" if tax_type == "igst" else "cgst_sgst"
+                inv.cgst_rate = _to_float(request.form.get("cgst_rate"), 9.0)
+                inv.sgst_rate = _to_float(request.form.get("sgst_rate"), 9.0)
+                inv.igst_rate = _to_float(request.form.get("igst_rate"), 18.0)
+
+                db.session.flush()
+                TaxInvoiceItem.query.filter_by(invoice_id=inv.id).delete()
+
+                descs = request.form.getlist("item_desc[]")
+                hsns = request.form.getlist("item_hsn[]")
+                qtys = request.form.getlist("item_qty[]")
+                rates = request.form.getlist("item_rate[]")
+                units = request.form.getlist("item_unit[]")
+
+                subtotal = 0.0
+                total_qty = 0.0
+                added = 0
+                for i in range(len(descs)):
+                    d = (descs[i] or "").strip()
+                    if not d:
+                        continue
+                    q_val = _to_float(qtys[i] if i < len(qtys) else 0, 0.0)
+                    r_val = _to_float(rates[i] if i < len(rates) else 0, 0.0)
+                    u_val = (units[i] if i < len(units) else "KGS").strip() or "KGS"
+                    h_val = (hsns[i] if i < len(hsns) else "").strip()
+                    amt = round(q_val * r_val, 2)
+                    subtotal += amt
+                    total_qty += q_val
+                    db.session.add(TaxInvoiceItem(
+                        invoice_id=inv.id,
+                        description=d,
+                        hsn_sac=h_val,
+                        quantity=q_val,
+                        rate=r_val,
+                        unit=u_val,
+                        amount=amt,
+                    ))
+                    added += 1
+
+                if added == 0:
+                    raise ValueError("Add at least one item line.")
+
+                inv.subtotal = round(subtotal, 2)
+                inv.total_qty = round(total_qty, 3)
+                if inv.tax_type == "igst":
+                    inv.cgst_amount = 0.0
+                    inv.sgst_amount = 0.0
+                    inv.igst_amount = round(inv.subtotal * (inv.igst_rate / 100.0), 2)
+                else:
+                    inv.cgst_amount = round(inv.subtotal * (inv.cgst_rate / 100.0), 2)
+                    inv.sgst_amount = round(inv.subtotal * (inv.sgst_rate / 100.0), 2)
+                    inv.igst_amount = 0.0
+
+                pre_round = round(inv.subtotal + inv.cgst_amount + inv.sgst_amount + inv.igst_amount, 2)
+                rounded_total = float(round(pre_round))
+                inv.round_off = round(rounded_total - pre_round, 2)
+                inv.grand_total = round(rounded_total, 2)
+
+                db.session.commit()
+                flash(f"Invoice {inv.invoice_no} saved.", "success")
+                return redirect(url_for("invoice_view", inv_id=inv.id))
+            except Exception as exc:
+                db.session.rollback()
+                flash(f"Error saving invoice: {exc}", "danger")
+
+        suggested_no = inv.invoice_no if inv else _suggest_next_invoice_no(today_ist)
+        return render_template(
+            "invoice_form.html",
+            inv=inv,
+            suggested_no=suggested_no,
+            today_str=today_ist.strftime("%Y-%m-%d"),
+            clients=clients,
+            products=products,
+            profile=profile,
+            is_admin=True,
+        )
+
+    @app.route("/invoices/<int:inv_id>")
+    def invoice_view(inv_id):
+        inv = TaxInvoice.query.get_or_404(inv_id)
+        profile = _get_invoice_profile()
+        return render_template(
+            "invoice_view.html",
+            inv=inv,
+            profile=profile,
+            fmt_inr=format_indian_number,
+            amount_words=amount_to_indian_words(inv.grand_total),
+            is_admin=bool(session.get("user")),
+        )
+
+    @app.route("/invoices/<int:inv_id>/delete", methods=["POST"])
+    def invoice_delete(inv_id):
+        inv = TaxInvoice.query.get_or_404(inv_id)
+        no = inv.invoice_no
+        db.session.delete(inv)
+        db.session.commit()
+        flash(f"Invoice {no} deleted.", "success")
+        return redirect(url_for("invoices_list"))
+
+    @app.route("/invoices/settings", methods=["POST"])
+    def invoices_settings():
+        profile = _get_invoice_profile()
+        for k in DEFAULT_INVOICE_PROFILE.keys():
+            if k in request.form:
+                profile[k] = (request.form.get(k) or "").strip()
+        _save_invoice_profile(profile)
+
+        new_admin_pw = (request.form.get("new_admin_password") or "").strip()
+        new_ca_pw = (request.form.get("new_ca_password") or "").strip()
+        if new_admin_pw:
+            _set_app_setting("auth_admin_password", new_admin_pw)
+        if new_ca_pw:
+            _set_app_setting("auth_ca_password", new_ca_pw)
+        db.session.commit()
+        flash("Invoice company profile & access settings saved.", "success")
+        return redirect(url_for("invoices_list"))
 
 # -----------------------------------------------------------------------------
 # Run (local dev)

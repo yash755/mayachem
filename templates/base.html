@@ -13,6 +13,7 @@
 </head>
 
 <body>
+  {% if session.get("user") %}
   <nav class="navbar navbar-expand-lg navbar-dark bg-dark">
     <div class="container-fluid">
       <a class="navbar-brand" href="{{ url_for('index') }}">HCL Ledger</a>
@@ -22,32 +23,53 @@
       </button>
       <div class="collapse navbar-collapse" id="mainNav">
         <ul class="navbar-nav me-auto">
-          <li class="nav-item"><a class="nav-link" href="{{ url_for('sales_list') }}">Sales</a></li>
-          <li class="nav-item"><a class="nav-link" href="{{ url_for('purchases') }}">Purchases</a></li>
-          <li class="nav-item"><a class="nav-link" href="{{ url_for('expenses_list') }}">Expenses</a></li>
-          <li class="nav-item"><a class="nav-link" href="{{ url_for('cc_expenses_list') }}">CC Expenses</a></li>
-          <li class="nav-item"><a class="nav-link" href="{{ url_for('expense_categories') }}">Categories</a></li>
-          <li class="nav-item"><a class="nav-link" href="{{ url_for('clients_list') }}">Parties</a></li>
-          <li class="nav-item"><a class="nav-link" href="{{ url_for('leads_page') }}">Leads</a></li>
-          <li class="nav-item"><a class="nav-link" href="{{ url_for('employees_list') }}">Employees</a></li>
-          <li class="nav-item"><a class="nav-link" href="{{ url_for('products_list') }}"><i
-                class="bi bi-box-seam me-1"></i> Products</a></li>
+          <li class="nav-item">
+            <a class="nav-link" href="{{ url_for('sales_list') }}"><i class="bi bi-cart-check me-1"></i> Sales</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="{{ url_for('purchases') }}"><i class="bi bi-bag-plus me-1"></i> Purchases</a>
+          </li>
 
+          <!-- Inventory & Billing -->
           <li class="nav-item dropdown">
-            <a class="nav-link dropdown-toggle" href="#" id="paymentsDropdown" role="button" data-bs-toggle="dropdown"
-              aria-expanded="false">
-              <i class="bi bi-wallet2 me-1"></i> Payments
+            <a class="nav-link dropdown-toggle" href="#" id="inventoryDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+              <i class="bi bi-box-seam me-1"></i> Inventory &amp; Billing
             </a>
-            <ul class="dropdown-menu dropdown-menu-dark shadow" aria-labelledby="paymentsDropdown">
-              <li><a class="dropdown-item py-2" href="{{ url_for('sales_payments') }}"><i
-                    class="bi bi-arrow-down-circle me-2 text-success"></i> Sales Collections</a></li>
-              <li><a class="dropdown-item py-2" href="{{ url_for('payments_list') }}"><i
-                    class="bi bi-arrow-up-circle me-2 text-danger"></i> Purchase Dues</a></li>
-              <li>
-                <hr class="dropdown-divider bg-secondary">
-              </li>
-              <li><a class="dropdown-item py-2" href="{{ url_for('ledger_list') }}"><i
-                    class="bi bi-journal-text me-2 text-info"></i> Party Ledger</a></li>
+            <ul class="dropdown-menu dropdown-menu-dark shadow" aria-labelledby="inventoryDropdown">
+              <li><a class="dropdown-item py-2" href="{{ url_for('products_list') }}"><i class="bi bi-box-seam me-2 text-info"></i> Products</a></li>
+              <li><a class="dropdown-item py-2" href="{{ url_for('invoices_list') }}"><i class="bi bi-file-earmark-text me-2 text-warning"></i> Tax Invoices</a></li>
+            </ul>
+          </li>
+
+          <!-- Finance -->
+          <li class="nav-item dropdown">
+            <a class="nav-link dropdown-toggle" href="#" id="financeDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+              <i class="bi bi-wallet2 me-1"></i> Finance
+            </a>
+            <ul class="dropdown-menu dropdown-menu-dark shadow" aria-labelledby="financeDropdown">
+              <li><a class="dropdown-item py-2" href="{{ url_for('cash_ledger') }}"><i class="bi bi-cash-stack me-2 text-success"></i> Cash Ledger</a></li>
+              <li><a class="dropdown-item py-2" href="{{ url_for('sales_payments') }}"><i class="bi bi-arrow-down-circle me-2 text-success"></i> Sales Collections</a></li>
+              <li><a class="dropdown-item py-2" href="{{ url_for('payments_list') }}"><i class="bi bi-arrow-up-circle me-2 text-danger"></i> Purchase Dues</a></li>
+              <li><a class="dropdown-item py-2" href="{{ url_for('ledger_list') }}"><i class="bi bi-journal-text me-2 text-info"></i> Party Ledger</a></li>
+              <li><hr class="dropdown-divider bg-secondary"></li>
+              <li><a class="dropdown-item py-2" href="{{ url_for('expenses_list') }}"><i class="bi bi-receipt me-2 text-warning"></i> Expenses</a></li>
+              <li><a class="dropdown-item py-2" href="{{ url_for('cc_expenses_list') }}"><i class="bi bi-credit-card me-2 text-info"></i> CC Expenses</a></li>
+              <li><a class="dropdown-item py-2" href="{{ url_for('expense_categories') }}"><i class="bi bi-tags me-2 text-secondary"></i> Categories</a></li>
+              <li><hr class="dropdown-divider bg-secondary"></li>
+              <li><a class="dropdown-item py-2" href="{{ url_for('loans_list') }}"><i class="bi bi-cash-coin me-2 text-warning"></i> Loans</a></li>
+              <li><a class="dropdown-item py-2" href="{{ url_for('recurring_expenses') }}"><i class="bi bi-calendar-check me-2 text-primary"></i> Recurring Goals</a></li>
+            </ul>
+          </li>
+
+          <!-- People -->
+          <li class="nav-item dropdown">
+            <a class="nav-link dropdown-toggle" href="#" id="peopleDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+              <i class="bi bi-people me-1"></i> People
+            </a>
+            <ul class="dropdown-menu dropdown-menu-dark shadow" aria-labelledby="peopleDropdown">
+              <li><a class="dropdown-item py-2" href="{{ url_for('clients_list') }}"><i class="bi bi-building me-2 text-info"></i> Parties</a></li>
+              <li><a class="dropdown-item py-2" href="{{ url_for('leads_page') }}"><i class="bi bi-funnel me-2 text-warning"></i> Leads</a></li>
+              <li><a class="dropdown-item py-2" href="{{ url_for('employees_list') }}"><i class="bi bi-person-badge me-2 text-success"></i> Employees</a></li>
             </ul>
           </li>
 
@@ -88,29 +110,19 @@
                     class="bi bi-graph-up text-primary me-2"></i> Monthly Performance</a></li>
             </ul>
           </li>
-          <li class="nav-item">
-            <a class="nav-link" href="{{ url_for('loans_list') }}"><i class="bi bi-cash-coin me-1"></i> Loans</a>
-          </li>
-          <li class="nav-item">
-            <a class="nav-link" href="{{ url_for('recurring_expenses') }}"><i class="bi bi-calendar-check me-1"></i> Recurring Goals</a>
-          </li>
-          <li class="nav-item">
-            <a class="nav-link" href="{{ url_for('cash_ledger') }}"><i class="bi bi-cash-stack me-1"></i> Cash Ledger</a>
-          </li>
         </ul>
-        <div class="d-flex align-items-center mt-3 mt-lg-0">
-          <ul class="navbar-nav me-3">
-            {% if session.get("user") %}
-            <li class="nav-item"><a class="nav-link" href="{{ url_for('logout') }}">Logout</a></li>
-            {% endif %}
-          </ul>
-          <a class="btn btn-success rounded-pill px-4 shadow-sm" href="{{ url_for('sales_form') }}">
+        <div class="d-flex align-items-center gap-2 mt-3 mt-lg-0">
+          <a class="btn btn-success btn-sm rounded-pill px-3 shadow-sm" href="{{ url_for('sales_form') }}">
             <i class="bi bi-plus-lg me-1"></i> New Sale
+          </a>
+          <a class="btn btn-outline-light btn-sm" href="{{ url_for('logout') }}" title="Logout">
+            <i class="bi bi-box-arrow-right"></i>
           </a>
         </div>
       </div>
     </div>
   </nav>
+  {% endif %}
   <div class="container py-4">
     {% with messages = get_flashed_messages(with_categories=true) %}
     {% if messages %}
