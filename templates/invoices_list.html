@@ -57,6 +57,17 @@
               <i class="bi bi-printer me-1"></i>View / PDF
             </a>
             {% if is_admin %}
+            {% if inv.linked_sale_id %}
+            <a href="{{ url_for('sales_form', sale_id=inv.linked_sale_id) }}" class="btn btn-sm btn-outline-success ms-1" title="View linked Sale">
+              <i class="bi bi-check2-circle me-1"></i>Sale #{{ inv.linked_sale_id }}
+            </a>
+            {% else %}
+            <form method="post" action="{{ url_for('invoice_copy_to_sale', inv_id=inv.id) }}" class="d-inline" onsubmit="return confirm('Copy invoice {{ inv.invoice_no }} to Sales (White Bill) and deduct stock?');">
+              <button type="submit" class="btn btn-sm btn-outline-success ms-1" title="Copy to Sales">
+                <i class="bi bi-cart-plus"></i>
+              </button>
+            </form>
+            {% endif %}
             <a href="{{ url_for('invoice_form', inv_id=inv.id) }}" class="btn btn-sm btn-outline-secondary ms-1" title="Edit">
               <i class="bi bi-pencil"></i>
             </a>
@@ -75,6 +86,8 @@
     </table>
   </div>
 </div>
+
+{% include "_pagination.html" %}
 
 {% if is_admin %}
 <!-- Company Profile & CA Access Settings Modal -->

@@ -30,15 +30,14 @@
             <a class="nav-link" href="{{ url_for('purchases') }}"><i class="bi bi-bag-plus me-1"></i> Purchases</a>
           </li>
 
-          <!-- Inventory & Billing -->
-          <li class="nav-item dropdown">
-            <a class="nav-link dropdown-toggle" href="#" id="inventoryDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-              <i class="bi bi-box-seam me-1"></i> Inventory &amp; Billing
-            </a>
-            <ul class="dropdown-menu dropdown-menu-dark shadow" aria-labelledby="inventoryDropdown">
-              <li><a class="dropdown-item py-2" href="{{ url_for('products_list') }}"><i class="bi bi-box-seam me-2 text-info"></i> Products</a></li>
-              <li><a class="dropdown-item py-2" href="{{ url_for('invoices_list') }}"><i class="bi bi-file-earmark-text me-2 text-warning"></i> Tax Invoices</a></li>
-            </ul>
+          <li class="nav-item">
+            <a class="nav-link" href="{{ url_for('products_list') }}"><i class="bi bi-box-seam me-1"></i> Products</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="{{ url_for('invoices_list') }}"><i class="bi bi-file-earmark-text me-1"></i> Tax Invoices</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="{{ url_for('cash_ledger') }}"><i class="bi bi-cash-stack me-1"></i> Cash Ledger</a>
           </li>
 
           <!-- Finance -->
@@ -47,7 +46,6 @@
               <i class="bi bi-wallet2 me-1"></i> Finance
             </a>
             <ul class="dropdown-menu dropdown-menu-dark shadow" aria-labelledby="financeDropdown">
-              <li><a class="dropdown-item py-2" href="{{ url_for('cash_ledger') }}"><i class="bi bi-cash-stack me-2 text-success"></i> Cash Ledger</a></li>
               <li><a class="dropdown-item py-2" href="{{ url_for('sales_payments') }}"><i class="bi bi-arrow-down-circle me-2 text-success"></i> Sales Collections</a></li>
               <li><a class="dropdown-item py-2" href="{{ url_for('payments_list') }}"><i class="bi bi-arrow-up-circle me-2 text-danger"></i> Purchase Dues</a></li>
               <li><a class="dropdown-item py-2" href="{{ url_for('ledger_list') }}"><i class="bi bi-journal-text me-2 text-info"></i> Party Ledger</a></li>

@@ -415,11 +415,22 @@
 {% endmacro %}
 
 {% block content %}
+{% if is_preview %}
+<div class="alert alert-warning d-flex justify-content-between align-items-center py-2 mb-3 d-print-none">
+  <span><i class="bi bi-eye me-2"></i><strong>Preview Mode</strong> — This invoice is not saved yet. Close this tab and click <strong>Save</strong> to store it.</span>
+  <button type="button" class="btn btn-sm btn-outline-dark" onclick="window.close()">Close Preview</button>
+</div>
+{% endif %}
+
 <!-- Action Bar (hidden on print) -->
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 d-print-none">
+  {% if not is_preview %}
   <a href="{{ url_for('invoices_list') }}" class="btn btn-sm btn-outline-secondary">
     <i class="bi bi-arrow-left me-1"></i>All Invoices
   </a>
+  {% else %}
+  <span></span>
+  {% endif %}
   <div class="d-flex flex-wrap gap-2">
     <button type="button" class="btn btn-sm btn-primary" onclick="window.print()">
       <i class="bi bi-printer me-1"></i>Print (2 Copies)
@@ -427,7 +438,18 @@
     <button type="button" class="btn btn-sm btn-success" id="downloadPdfBtn" onclick="downloadInvoicePdf()">
       <i class="bi bi-file-earmark-pdf me-1"></i>Download PDF
     </button>
-    {% if is_admin %}
+    {% if is_admin and not is_preview %}
+    {% if inv.linked_sale_id %}
+    <a href="{{ url_for('sales_form', sale_id=inv.linked_sale_id) }}" class="btn btn-sm btn-outline-success">
+      <i class="bi bi-check2-circle me-1"></i>Sale #{{ inv.linked_sale_id }}
+    </a>
+    {% else %}
+    <form method="post" action="{{ url_for('invoice_copy_to_sale', inv_id=inv.id) }}" class="d-inline" onsubmit="return confirm('Copy this invoice to Sales (White Bill) and deduct stock?');">
+      <button type="submit" class="btn btn-sm btn-outline-success">
+        <i class="bi bi-cart-plus me-1"></i>Copy to Sale
+      </button>
+    </form>
+    {% endif %}
     <a href="{{ url_for('invoice_form', inv_id=inv.id) }}" class="btn btn-sm btn-outline-dark">
       <i class="bi bi-pencil me-1"></i>Edit
     </a>

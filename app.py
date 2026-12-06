@@ -141,6 +141,12 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
             db.session.commit()
         except Exception:
             db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE tax_invoice ADD COLUMN linked_sale_id INTEGER;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
         
         # Seed ExpenseCategory if empty
         if ExpenseCategory.query.count() == 0:
@@ -670,6 +676,7 @@ class TaxInvoice(db.Model):
     round_off = db.Column(db.Float, nullable=False, default=0.0)
     grand_total = db.Column(db.Float, nullable=False, default=0.0)
     total_qty = db.Column(db.Float, nullable=False, default=0.0)
+    linked_sale_id = db.Column(db.Integer, nullable=True)
 
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     items = db.relationship("TaxInvoiceItem", backref="invoice", cascade="all, delete-orphan")
@@ -905,6 +912,47 @@ def _set_app_setting(key: str, value: str) -> None:
         db.session.add(setting)
     else:
         setting.value = value
+
+
+def paginate_items(items, default_per_page: int = 25):
+    """Slice a list for the current ?page= & ?per_page= query params."""
+    import math
+    total = len(items)
+    per_page = _to_int(request.args.get("per_page"), default_per_page)
+    if per_page not in (25, 50, 100):
+        per_page = default_per_page
+    total_pages = max(1, math.ceil(total / per_page)) if total > 0 else 1
+    page = _to_int(request.args.get("page"), 1)
+    page = max(1, min(page, total_pages))
+    start = (page - 1) * per_page
+    end = start + per_page
+    page_items = items[start:end]
+
+    # Compact page window: [1, None, p-1, p, p+1, None, total_pages]
+    if total_pages <= 7:
+        pages = list(range(1, total_pages + 1))
+    else:
+        pages = [1]
+        if page > 3:
+            pages.append(None)
+        for p in range(max(2, page - 1), min(total_pages - 1, page + 1) + 1):
+            pages.append(p)
+        if page < total_pages - 2:
+            pages.append(None)
+        pages.append(total_pages)
+
+    pagination = {
+        "page": page,
+        "per_page": per_page,
+        "total": total,
+        "total_pages": total_pages,
+        "start_idx": start + 1 if total > 0 else 0,
+        "end_idx": min(end, total),
+        "has_prev": page > 1,
+        "has_next": page < total_pages,
+        "pages": pages,
+    }
+    return page_items, pagination
 
 
 def format_indian_number(value, decimals: int = 2) -> str:
@@ -1297,6 +1345,20 @@ def register_routes(app: Flask) -> None:
     </div>
     {% endblock %}
     """
+
+    @app.context_processor
+    def _inject_pagination_helper():
+        from urllib.parse import urlencode
+        def page_url(page_num: int) -> str:
+            pairs = []
+            for k, vals in request.args.lists():
+                if k == "page":
+                    continue
+                for v in vals:
+                    pairs.append((k, v))
+            pairs.append(("page", str(page_num)))
+            return f"{request.path}?{urlencode(pairs)}"
+        return {"page_url": page_url}
 
     @app.before_request
     def _require_login():
@@ -1872,9 +1934,11 @@ def register_routes(app: Flask) -> None:
 
         clients = Client.query.filter_by(is_active=True).order_by(Client.name).all()
 
+        sales_page, pagination = paginate_items(sales)
         return render_template(
             "sales_payments.html",
-            sales=sales,
+            sales=sales_page,
+            pagination=pagination,
             status_filter=status_filter,
             q_list=q_list,
             clients=clients
@@ -2915,9 +2979,11 @@ def register_routes(app: Flask) -> None:
 
         clients = Client.query.filter_by(is_active=True).order_by(Client.name).all()
 
+        sales_page, pagination = paginate_items(sales)
         return render_template(
             "sales_list.html",
-            rows=sales,
+            rows=sales_page,
+            pagination=pagination,
             q_list=q_list,
             clients=clients,
             month_filter=month_filter
@@ -2965,7 +3031,8 @@ def register_routes(app: Flask) -> None:
         active_vendor_names = {c.name for c in Client.query.filter_by(is_active=True, is_vendor=True).all()}
         all_purchases = [p for p in query.order_by(Purchase.date.desc()).all() if p.vendor_name in active_vendor_names]
         clients = Client.query.filter_by(is_active=True).order_by(Client.name).all()
-        return render_template("purchases.html", purchases=all_purchases, q_list=q_list, clients=clients, month_filter=month_filter)
+        purchases_page, pagination = paginate_items(all_purchases)
+        return render_template("purchases.html", purchases=purchases_page, pagination=pagination, q_list=q_list, clients=clients, month_filter=month_filter)
 
 
 
@@ -3306,9 +3373,11 @@ def register_routes(app: Flask) -> None:
 
         clients = Client.query.filter_by(is_active=True).order_by(Client.name).all()
 
+        purchases_page, pagination = paginate_items(purchases)
         return render_template(
             "payments_list.html",
-            purchases=purchases,
+            purchases=purchases_page,
+            pagination=pagination,
             status_filter=status_filter,
             q_list=q_list,
             clients=clients
@@ -5176,9 +5245,11 @@ def register_routes(app: Flask) -> None:
         linked_ids = [e.expense_id for e in expenses if e.expense_id]
         shared_expense_counts = Counter(linked_ids)
 
+        cc_page, pagination = paginate_items(expenses)
         return render_template(
             "credit_card_expenses.html",
-            expenses=expenses,
+            expenses=cc_page,
+            pagination=pagination,
             total=total,
             card_filter=card_filter,
             month_filter=month_filter,
@@ -5545,9 +5616,11 @@ def register_routes(app: Flask) -> None:
         active_loans = Loan.query.filter_by(is_closed=False).all()
         today = date.today().isoformat()
 
+        expenses_page, pagination = paginate_items(expenses)
         return render_template(
             "expenses_list.html",
-            expenses=expenses,
+            expenses=expenses_page,
+            pagination=pagination,
             total=round(total,2),
             q=q,
             category_filter=category_filter,
@@ -6054,10 +6127,12 @@ def register_cli(app: Flask) -> None:
         categories = ExpenseCategory.query.order_by(ExpenseCategory.name).all()
         employees = Employee.query.order_by(Employee.name).all()
         today = datetime.now().strftime("%Y-%m-%d")
+        date_groups_page, pagination = paginate_items(date_groups)
         return render_template(
             "cash_ledger.html",
             ledger_items=displayed_items,
-            date_groups=date_groups,
+            date_groups=date_groups_page,
+            pagination=pagination,
             running_balance=running_balance,
             total_received=total_received,
             total_used=total_used,
@@ -6367,9 +6442,11 @@ def register_cli(app: Flask) -> None:
             )
         invoices = query.order_by(TaxInvoice.invoice_date.desc(), TaxInvoice.id.desc()).all()
         total_amount = round(sum(i.grand_total or 0.0 for i in invoices), 2)
+        invoices_page, pagination = paginate_items(invoices)
         return render_template(
             "invoices_list.html",
-            invoices=invoices,
+            invoices=invoices_page,
+            pagination=pagination,
             month_filter=month_filter,
             q=q,
             total_amount=total_amount,
@@ -6507,9 +6584,21 @@ def register_cli(app: Flask) -> None:
                 inv.round_off = round(rounded_total - pre_round, 2)
                 inv.grand_total = round(rounded_total, 2)
 
+                copied_sale = None
+                synced_sale = None
+                if inv.linked_sale_id:
+                    synced_sale = _sync_invoice_to_linked_sale(inv)
+                elif request.form.get("copy_to_sale") == "on":
+                    copied_sale = _copy_invoice_to_sale(inv)
+
                 db.session.commit()
-                flash(f"Invoice {inv.invoice_no} saved.", "success")
-                return redirect(url_for("invoice_view", inv_id=inv.id))
+                if copied_sale:
+                    flash(f"Invoice {inv.invoice_no} saved and copied to Sales (Sale #{copied_sale.id}).", "success")
+                elif synced_sale:
+                    flash(f"Invoice {inv.invoice_no} updated and synced with Sale #{synced_sale.id}.", "success")
+                else:
+                    flash(f"Invoice {inv.invoice_no} saved.", "success")
+                return redirect(url_for("invoices_list"))
             except Exception as exc:
                 db.session.rollback()
                 flash(f"Error saving invoice: {exc}", "danger")
@@ -6525,6 +6614,220 @@ def register_cli(app: Flask) -> None:
             profile=profile,
             is_admin=True,
         )
+
+    def _copy_invoice_to_sale(inv: TaxInvoice) -> Sale:
+        """Create a White Bill Sale from a TaxInvoice and deduct physical + white stock."""
+        gst_pct = inv.igst_rate if inv.tax_type == "igst" else (inv.cgst_rate + inv.sgst_rate)
+        sale = Sale(
+            date=inv.invoice_date,
+            client_name=inv.buyer_name,
+            freight=0.0,
+            quantity_kg=inv.total_qty,
+            sale_type="bill",
+            is_black=False,
+            gst_percent=0.0,
+            subtotal=inv.subtotal,
+            cgst_amount=inv.cgst_amount,
+            sgst_amount=inv.sgst_amount,
+            igst_amount=inv.igst_amount,
+            misc_amount=0.0,
+            grand_total=inv.grand_total,
+        )
+        db.session.add(sale)
+        db.session.flush()
+
+        for it in inv.items:
+            prod = Product.query.filter_by(name=it.description).first()
+            cost_rate = (prod.valuation_rate or 0.0) if prod else 0.0
+            db.session.add(SaleItem(
+                sale_id=sale.id,
+                product_id=prod.id if prod else None,
+                quantity_kg=it.quantity,
+                cost_rate_per_kg=cost_rate,
+                selling_rate_per_kg=it.rate,
+                gst_percent=gst_pct,
+            ))
+            if prod and it.quantity:
+                prod.change_stock(-it.quantity)
+                adjust_batch_stock(prod.id, cost_rate, -it.quantity)
+                sync_product_total_stock(prod.id)
+                prod.change_white_stock(-it.quantity)
+
+        inv.linked_sale_id = sale.id
+        return sale
+
+    def _sync_invoice_to_linked_sale(inv: TaxInvoice):
+        """Update an already-linked Sale when its TaxInvoice is edited, reversing & re-applying stock."""
+        if not inv.linked_sale_id:
+            return None
+        sale = Sale.query.get(inv.linked_sale_id)
+        if not sale:
+            inv.linked_sale_id = None
+            return None
+
+        old_is_black = bool(sale.is_black) or (sale.sale_type == "black_bill")
+        for old_item in sale.items:
+            if old_item.product_id and old_item.quantity_kg:
+                prod = Product.query.get(old_item.product_id)
+                if prod:
+                    prod.change_stock(old_item.quantity_kg)
+                    adjust_batch_stock(old_item.product_id, old_item.cost_rate_per_kg or 0.0, old_item.quantity_kg)
+                    sync_product_total_stock(old_item.product_id)
+                    if not old_is_black:
+                        prod.change_white_stock(old_item.quantity_kg)
+
+        SaleItem.query.filter_by(sale_id=sale.id).delete()
+
+        gst_pct = inv.igst_rate if inv.tax_type == "igst" else (inv.cgst_rate + inv.sgst_rate)
+        sale.date = inv.invoice_date
+        sale.client_name = inv.buyer_name
+        sale.quantity_kg = inv.total_qty
+        sale.subtotal = inv.subtotal
+        sale.cgst_amount = inv.cgst_amount
+        sale.sgst_amount = inv.sgst_amount
+        sale.igst_amount = inv.igst_amount
+        sale.grand_total = inv.grand_total
+
+        for it in inv.items:
+            prod = Product.query.filter_by(name=it.description).first()
+            cost_rate = (prod.valuation_rate or 0.0) if prod else 0.0
+            db.session.add(SaleItem(
+                sale_id=sale.id,
+                product_id=prod.id if prod else None,
+                quantity_kg=it.quantity,
+                cost_rate_per_kg=cost_rate,
+                selling_rate_per_kg=it.rate,
+                gst_percent=gst_pct,
+            ))
+            if prod and it.quantity:
+                prod.change_stock(-it.quantity)
+                adjust_batch_stock(prod.id, cost_rate, -it.quantity)
+                sync_product_total_stock(prod.id)
+                if not old_is_black:
+                    prod.change_white_stock(-it.quantity)
+
+        return sale
+
+    @app.route("/invoices/preview", methods=["POST"])
+    def invoice_preview():
+        from types import SimpleNamespace
+        today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        try:
+            inv_date = _parse_date(request.form.get("invoice_date") or "")
+        except Exception:
+            inv_date = today_ist
+
+        buyer_name = (request.form.get("buyer_name") or "").strip()
+        buyer_address = (request.form.get("buyer_address") or "").strip()
+        buyer_gstin = (request.form.get("buyer_gstin") or "").strip().upper()
+        buyer_state = (request.form.get("buyer_state") or "").strip()
+        buyer_state_code = (request.form.get("buyer_state_code") or "").strip()
+        same_as_buyer = request.form.get("same_as_buyer") == "on"
+
+        descs = request.form.getlist("item_desc[]")
+        hsns = request.form.getlist("item_hsn[]")
+        qtys = request.form.getlist("item_qty[]")
+        rates = request.form.getlist("item_rate[]")
+        units = request.form.getlist("item_unit[]")
+
+        items = []
+        subtotal = 0.0
+        total_qty = 0.0
+        for i in range(len(descs)):
+            d = (descs[i] or "").strip()
+            if not d:
+                continue
+            q_val = _to_float(qtys[i] if i < len(qtys) else 0, 0.0)
+            r_val = _to_float(rates[i] if i < len(rates) else 0, 0.0)
+            u_val = (units[i] if i < len(units) else "KGS").strip() or "KGS"
+            h_val = (hsns[i] if i < len(hsns) else "").strip()
+            amt = round(q_val * r_val, 2)
+            subtotal += amt
+            total_qty += q_val
+            items.append(SimpleNamespace(description=d, hsn_sac=h_val, quantity=q_val, rate=r_val, unit=u_val, amount=amt))
+
+        tax_type = "igst" if (request.form.get("tax_type") or "cgst_sgst").strip() == "igst" else "cgst_sgst"
+        cgst_rate = _to_float(request.form.get("cgst_rate"), 9.0)
+        sgst_rate = _to_float(request.form.get("sgst_rate"), 9.0)
+        igst_rate = _to_float(request.form.get("igst_rate"), 18.0)
+        subtotal = round(subtotal, 2)
+        if tax_type == "igst":
+            cgst_amt, sgst_amt, igst_amt = 0.0, 0.0, round(subtotal * (igst_rate / 100.0), 2)
+        else:
+            cgst_amt = round(subtotal * (cgst_rate / 100.0), 2)
+            sgst_amt = round(subtotal * (sgst_rate / 100.0), 2)
+            igst_amt = 0.0
+        pre = round(subtotal + cgst_amt + sgst_amt + igst_amt, 2)
+        grand = float(round(pre))
+        round_off = round(grand - pre, 2)
+
+        inv_ns = SimpleNamespace(
+            id=None,
+            linked_sale_id=None,
+            invoice_no=(request.form.get("invoice_no") or "PREVIEW").strip(),
+            invoice_date=inv_date,
+            eway_bill_no=(request.form.get("eway_bill_no") or "").strip(),
+            delivery_note=(request.form.get("delivery_note") or "").strip(),
+            mode_terms_payment=(request.form.get("mode_terms_payment") or "").strip(),
+            reference_no_date=(request.form.get("reference_no_date") or "").strip(),
+            other_references=(request.form.get("other_references") or "").strip(),
+            buyers_order_no=(request.form.get("buyers_order_no") or "").strip(),
+            buyers_order_date=(request.form.get("buyers_order_date") or "").strip(),
+            dispatch_doc_no=(request.form.get("dispatch_doc_no") or "").strip(),
+            delivery_note_date=(request.form.get("delivery_note_date") or "").strip(),
+            dispatched_through=(request.form.get("dispatched_through") or "").strip(),
+            destination=(request.form.get("destination") or "").strip(),
+            lr_rr_no=(request.form.get("lr_rr_no") or "").strip(),
+            motor_vehicle_no=(request.form.get("motor_vehicle_no") or "").strip(),
+            terms_of_delivery=(request.form.get("terms_of_delivery") or "").strip(),
+            buyer_name=buyer_name,
+            buyer_address=buyer_address,
+            buyer_gstin=buyer_gstin,
+            buyer_state=buyer_state,
+            buyer_state_code=buyer_state_code,
+            place_of_supply=(request.form.get("place_of_supply") or buyer_state or "").strip(),
+            consignee_name=buyer_name if same_as_buyer else ((request.form.get("consignee_name") or "").strip() or buyer_name),
+            consignee_address=buyer_address if same_as_buyer else (request.form.get("consignee_address") or "").strip(),
+            consignee_gstin=buyer_gstin if same_as_buyer else (request.form.get("consignee_gstin") or "").strip().upper(),
+            consignee_state=buyer_state if same_as_buyer else (request.form.get("consignee_state") or "").strip(),
+            consignee_state_code=buyer_state_code if same_as_buyer else (request.form.get("consignee_state_code") or "").strip(),
+            tax_type=tax_type,
+            cgst_rate=cgst_rate,
+            sgst_rate=sgst_rate,
+            igst_rate=igst_rate,
+            subtotal=subtotal,
+            cgst_amount=cgst_amt,
+            sgst_amount=sgst_amt,
+            igst_amount=igst_amt,
+            round_off=round_off,
+            grand_total=round(grand, 2),
+            total_qty=round(total_qty, 3),
+            items=items,
+        )
+        return render_template(
+            "invoice_view.html",
+            inv=inv_ns,
+            profile=_get_invoice_profile(),
+            fmt_inr=format_indian_number,
+            amount_words=amount_to_indian_words(inv_ns.grand_total),
+            is_admin=True,
+            is_preview=True,
+        )
+
+    @app.route("/invoices/<int:inv_id>/copy-to-sale", methods=["POST"])
+    def invoice_copy_to_sale(inv_id):
+        inv = TaxInvoice.query.get_or_404(inv_id)
+        if inv.linked_sale_id:
+            flash(f"Invoice {inv.invoice_no} was already copied as Sale #{inv.linked_sale_id}.", "info")
+        else:
+            try:
+                sale = _copy_invoice_to_sale(inv)
+                db.session.commit()
+                flash(f"Copied Invoice {inv.invoice_no} to Sales (Sale #{sale.id}).", "success")
+            except Exception as exc:
+                db.session.rollback()
+                flash(f"Error copying to sale: {exc}", "danger")
+        return redirect(request.referrer or url_for("invoices_list"))
 
     @app.route("/invoices/<int:inv_id>")
     def invoice_view(inv_id):
