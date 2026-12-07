@@ -218,11 +218,39 @@
             </div>
             <div class="col-md-6">
               <label class="form-label">GST Number</label>
-              <input type="text" name="gst" class="form-control" value="{{ c.gst or '' }}">
+              <input type="text" name="gst" class="form-control text-uppercase" value="{{ c.gst or '' }}">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Billing State</label>
+              <select name="state" id="ecBillState{{ c.id }}" class="form-select">
+                <option value="">Select state...</option>
+                {% for code, st_name in indian_states %}
+                <option value="{{ st_name }}" {% if c.state == st_name %}selected{% endif %}>{{ code }} - {{ st_name }}</option>
+                {% endfor %}
+              </select>
             </div>
             <div class="col-12">
-              <label class="form-label">Address</label>
-              <textarea name="address" class="form-control" rows="2">{{ c.address or '' }}</textarea>
+              <label class="form-label">Billing Address</label>
+              <textarea name="address" id="ecBillAddr{{ c.id }}" class="form-control" rows="2">{{ c.address or '' }}</textarea>
+            </div>
+            <div class="col-12">
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <label class="form-label mb-0">Ship To Address (optional)</label>
+                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2"
+                  onclick="document.getElementById('ecShipAddr{{ c.id }}').value = document.getElementById('ecBillAddr{{ c.id }}').value; document.getElementById('ecShipState{{ c.id }}').value = document.getElementById('ecBillState{{ c.id }}').value;">
+                  Same as Billing Address
+                </button>
+              </div>
+              <textarea name="shipping_address" id="ecShipAddr{{ c.id }}" class="form-control" rows="2" placeholder="Leave blank to use Billing Address">{{ c.shipping_address or '' }}</textarea>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Ship To State (optional)</label>
+              <select name="shipping_state" id="ecShipState{{ c.id }}" class="form-select">
+                <option value="">Same as Billing State</option>
+                {% for code, st_name in indian_states %}
+                <option value="{{ st_name }}" {% if c.shipping_state == st_name %}selected{% endif %}>{{ code }} - {{ st_name }}</option>
+                {% endfor %}
+              </select>
             </div>
             <div class="col-md-3">
               <div class="form-check mt-2">

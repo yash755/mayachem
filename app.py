@@ -111,6 +111,36 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
             db.session.rollback()
 
         try:
+            db.session.execute(text("ALTER TABLE client ADD COLUMN state VARCHAR(80);"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE client ADD COLUMN state_code VARCHAR(10);"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE client ADD COLUMN shipping_address TEXT;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE client ADD COLUMN shipping_state VARCHAR(80);"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE client ADD COLUMN shipping_state_code VARCHAR(10);"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
             db.session.execute(text("ALTER TABLE sale ADD COLUMN is_black BOOLEAN DEFAULT 0 NOT NULL;"))
             db.session.execute(text("UPDATE sale SET is_black = 1 WHERE sale_type = 'black_bill';"))
             db.session.commit()
@@ -143,7 +173,31 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
             db.session.rollback()
 
         try:
+            db.session.execute(text("ALTER TABLE product ADD COLUMN gst_rate FLOAT DEFAULT 18.0 NOT NULL;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
             db.session.execute(text("ALTER TABLE tax_invoice ADD COLUMN linked_sale_id INTEGER;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE tax_invoice ADD COLUMN is_cancelled BOOLEAN DEFAULT 0 NOT NULL;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE tax_invoice ADD COLUMN cancel_reason VARCHAR(300);"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE tax_invoice_item ADD COLUMN cost_rate FLOAT;"))
             db.session.commit()
         except Exception:
             db.session.rollback()
@@ -261,6 +315,11 @@ class Client(db.Model):
     is_black = db.Column(db.Boolean, default=False, nullable=False, server_default='0')
     custom_order_cycle_days = db.Column(db.Integer, nullable=True)
     followup_snooze_until = db.Column(db.Date, nullable=True)
+    state = db.Column(db.String(80), nullable=True)
+    state_code = db.Column(db.String(10), nullable=True)
+    shipping_address = db.Column(db.Text, nullable=True)
+    shipping_state = db.Column(db.String(80), nullable=True)
+    shipping_state_code = db.Column(db.String(10), nullable=True)
 
     def __repr__(self) -> str:
         return f"<Client {self.name}>"
@@ -588,6 +647,7 @@ class Product(db.Model):
     min_stock_kg = db.Column(db.Float, nullable=False, default=0.0)
     valuation_rate = db.Column(db.Float, nullable=False, default=0.0)
     hsn_code = db.Column(db.String(32), nullable=True)
+    gst_rate = db.Column(db.Float, nullable=False, default=18.0, server_default="18.0")
     
     def change_stock(self, amount):
         self.current_stock_kg = round((self.current_stock_kg or 0.0) + amount, 2)
@@ -677,6 +737,8 @@ class TaxInvoice(db.Model):
     grand_total = db.Column(db.Float, nullable=False, default=0.0)
     total_qty = db.Column(db.Float, nullable=False, default=0.0)
     linked_sale_id = db.Column(db.Integer, nullable=True)
+    is_cancelled = db.Column(db.Boolean, default=False, nullable=False, server_default="0")
+    cancel_reason = db.Column(db.String(300), nullable=True)
 
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     items = db.relationship("TaxInvoiceItem", backref="invoice", cascade="all, delete-orphan")
@@ -691,6 +753,7 @@ class TaxInvoiceItem(db.Model):
     rate = db.Column(db.Float, nullable=False, default=0.0)
     unit = db.Column(db.String(16), nullable=False, default="KGS")
     amount = db.Column(db.Float, nullable=False, default=0.0)
+    cost_rate = db.Column(db.Float, nullable=True)  # Selected batch cost rate (Admin-only, used when copying to Sale)
 
 
 class ProductWastage(db.Model):
@@ -1029,6 +1092,24 @@ def amount_to_indian_words(amount) -> str:
     return f"{words} Only"
 
 
+INDIAN_STATES = [
+    ("01", "Jammu and Kashmir"), ("02", "Himachal Pradesh"), ("03", "Punjab"),
+    ("04", "Chandigarh"), ("05", "Uttarakhand"), ("06", "Haryana"),
+    ("07", "Delhi"), ("08", "Rajasthan"), ("09", "Uttar Pradesh"),
+    ("10", "Bihar"), ("11", "Sikkim"), ("12", "Arunachal Pradesh"),
+    ("13", "Nagaland"), ("14", "Manipur"), ("15", "Mizoram"),
+    ("16", "Tripura"), ("17", "Meghalaya"), ("18", "Assam"),
+    ("19", "West Bengal"), ("20", "Jharkhand"), ("21", "Odisha"),
+    ("22", "Chhattisgarh"), ("23", "Madhya Pradesh"), ("24", "Gujarat"),
+    ("26", "Dadra and Nagar Haveli and Daman and Diu"), ("27", "Maharashtra"),
+    ("29", "Karnataka"), ("30", "Goa"), ("31", "Lakshadweep"),
+    ("32", "Kerala"), ("33", "Tamil Nadu"), ("34", "Puducherry"),
+    ("35", "Andaman and Nicobar Islands"), ("36", "Telangana"),
+    ("37", "Andhra Pradesh"), ("38", "Ladakh"),
+]
+INDIAN_STATE_CODE_MAP = {name.lower(): code for code, name in INDIAN_STATES}
+
+
 DEFAULT_INVOICE_PROFILE = {
     "company_name": "MAYA CHEM",
     "address": "",
@@ -1358,7 +1439,7 @@ def register_routes(app: Flask) -> None:
                     pairs.append((k, v))
             pairs.append(("page", str(page_num)))
             return f"{request.path}?{urlencode(pairs)}"
-        return {"page_url": page_url}
+        return {"page_url": page_url, "indian_states": INDIAN_STATES}
 
     @app.before_request
     def _require_login():
@@ -1831,8 +1912,13 @@ def register_routes(app: Flask) -> None:
             print(request.form.get("address"))
             name = (request.form.get("name") or "").strip()
             address = (request.form.get("address") or "").strip()
+            shipping_address = (request.form.get("shipping_address") or "").strip()
             gst = (request.form.get("gst") or "").strip().upper()
             phone = (request.form.get("phone") or "").strip()
+            state = (request.form.get("state") or "").strip()
+            state_code = INDIAN_STATE_CODE_MAP.get(state.lower(), "") if state else ""
+            shipping_state = (request.form.get("shipping_state") or "").strip()
+            shipping_state_code = INDIAN_STATE_CODE_MAP.get(shipping_state.lower(), "") if shipping_state else ""
             opening_balance = _to_float(request.form.get("opening_balance"), 0.0)
             is_client = request.form.get("is_client") == "on"
             is_vendor = request.form.get("is_vendor") == "on"
@@ -1848,7 +1934,7 @@ def register_routes(app: Flask) -> None:
             try:
                 updated_sales_count = 0
                 if not client:
-                    client = Client(name=name, address=address, gst=gst, phone=phone, opening_balance=opening_balance, is_client=is_client, is_vendor=is_vendor, is_other=is_other, is_active=is_active, is_black=is_black)
+                    client = Client(name=name, address=address, shipping_address=shipping_address or None, gst=gst, phone=phone, state=state or None, state_code=state_code or None, shipping_state=shipping_state or None, shipping_state_code=shipping_state_code or None, opening_balance=opening_balance, is_client=is_client, is_vendor=is_vendor, is_other=is_other, is_active=is_active, is_black=is_black)
                     db.session.add(client)
                 else:
                     if client.name != name:
@@ -1867,8 +1953,13 @@ def register_routes(app: Flask) -> None:
                             v.vendor_name = name
                     client.name = name
                     client.address = address
+                    client.shipping_address = shipping_address or None
                     client.gst = gst
                     client.phone = phone
+                    client.state = state or None
+                    client.state_code = state_code or None
+                    client.shipping_state = shipping_state or None
+                    client.shipping_state_code = shipping_state_code or None
                     client.opening_balance = opening_balance
                     client.is_client = is_client
                     client.is_vendor = is_vendor
@@ -3860,8 +3951,9 @@ def register_routes(app: Flask) -> None:
             min_stock = float(request.form.get("min_stock") or 0)
             val_rate = float(request.form.get("valuation_rate") or 0)
             hsn_code = (request.form.get("hsn_code") or "").strip()
+            gst_rate = _to_float(request.form.get("gst_rate"), 18.0)
             if name:
-                p = Product(name=name, min_stock_kg=min_stock, valuation_rate=val_rate, hsn_code=hsn_code or None)
+                p = Product(name=name, min_stock_kg=min_stock, valuation_rate=val_rate, hsn_code=hsn_code or None, gst_rate=gst_rate)
                 db.session.add(p)
                 db.session.commit()
                 flash(f"Product {name} added", "success")
@@ -3880,6 +3972,7 @@ def register_routes(app: Flask) -> None:
         
         p.name = request.form.get("name")
         p.hsn_code = (request.form.get("hsn_code") or "").strip() or None
+        p.gst_rate = _to_float(request.form.get("gst_rate"), 18.0)
         p.min_stock_kg = float(request.form.get("min_stock") or 0)
         p.valuation_rate = new_val_rate
         if white_stock_raw is not None and white_stock_raw.strip() != "":
@@ -6441,7 +6534,7 @@ def register_cli(app: Flask) -> None:
                 )
             )
         invoices = query.order_by(TaxInvoice.invoice_date.desc(), TaxInvoice.id.desc()).all()
-        total_amount = round(sum(i.grand_total or 0.0 for i in invoices), 2)
+        total_amount = round(sum((i.grand_total or 0.0) for i in invoices if not i.is_cancelled), 2)
         invoices_page, pagination = paginate_items(invoices)
         return render_template(
             "invoices_list.html",
@@ -6522,8 +6615,20 @@ def register_cli(app: Flask) -> None:
                     inv.consignee_state = (request.form.get("consignee_state") or "").strip()
                     inv.consignee_state_code = (request.form.get("consignee_state_code") or "").strip()
 
+                is_cancelled_flag = request.form.get("is_cancelled") == "on"
+                cancel_reason = (request.form.get("cancel_reason") or "").strip()[:300]
+                if is_cancelled_flag and not cancel_reason:
+                    raise ValueError("Cancel Reason is required when marking an invoice as Cancelled.")
+
                 if not inv.buyer_name:
-                    raise ValueError("Buyer Name is required.")
+                    if is_cancelled_flag:
+                        inv.buyer_name = "CANCELLED"
+                        inv.consignee_name = "CANCELLED"
+                    else:
+                        raise ValueError("Buyer Name is required.")
+
+                inv.is_cancelled = is_cancelled_flag
+                inv.cancel_reason = cancel_reason if is_cancelled_flag else None
 
                 tax_type = (request.form.get("tax_type") or "cgst_sgst").strip()
                 inv.tax_type = "igst" if tax_type == "igst" else "cgst_sgst"
@@ -6539,6 +6644,7 @@ def register_cli(app: Flask) -> None:
                 qtys = request.form.getlist("item_qty[]")
                 rates = request.form.getlist("item_rate[]")
                 units = request.form.getlist("item_unit[]")
+                cost_rates = request.form.getlist("item_cost_rate[]")
 
                 subtotal = 0.0
                 total_qty = 0.0
@@ -6551,6 +6657,8 @@ def register_cli(app: Flask) -> None:
                     r_val = _to_float(rates[i] if i < len(rates) else 0, 0.0)
                     u_val = (units[i] if i < len(units) else "KGS").strip() or "KGS"
                     h_val = (hsns[i] if i < len(hsns) else "").strip()
+                    cr_raw = (cost_rates[i] if i < len(cost_rates) else "").strip()
+                    cr_val = _to_float(cr_raw, 0.0) if cr_raw else None
                     amt = round(q_val * r_val, 2)
                     subtotal += amt
                     total_qty += q_val
@@ -6562,10 +6670,11 @@ def register_cli(app: Flask) -> None:
                         rate=r_val,
                         unit=u_val,
                         amount=amt,
+                        cost_rate=cr_val,
                     ))
                     added += 1
 
-                if added == 0:
+                if added == 0 and not is_cancelled_flag:
                     raise ValueError("Add at least one item line.")
 
                 inv.subtotal = round(subtotal, 2)
@@ -6586,13 +6695,32 @@ def register_cli(app: Flask) -> None:
 
                 copied_sale = None
                 synced_sale = None
-                if inv.linked_sale_id:
+                if is_cancelled_flag:
+                    # Never copy a cancelled invoice to Sales; remove any previously linked sale
+                    if inv.linked_sale_id:
+                        old_sale = Sale.query.get(inv.linked_sale_id)
+                        if old_sale:
+                            was_black = bool(old_sale.is_black) or (old_sale.sale_type == "black_bill")
+                            for item in old_sale.items:
+                                if item.product_id and item.quantity_kg:
+                                    prod = Product.query.get(item.product_id)
+                                    if prod:
+                                        prod.change_stock(item.quantity_kg)
+                                        adjust_batch_stock(item.product_id, item.cost_rate_per_kg or 0.0, item.quantity_kg)
+                                        sync_product_total_stock(item.product_id)
+                                        if not was_black:
+                                            prod.change_white_stock(item.quantity_kg)
+                            db.session.delete(old_sale)
+                        inv.linked_sale_id = None
+                elif inv.linked_sale_id:
                     synced_sale = _sync_invoice_to_linked_sale(inv)
                 elif request.form.get("copy_to_sale") == "on":
                     copied_sale = _copy_invoice_to_sale(inv)
 
                 db.session.commit()
-                if copied_sale:
+                if is_cancelled_flag:
+                    flash(f"Invoice {inv.invoice_no} saved as CANCELLED (number reserved).", "warning")
+                elif copied_sale:
                     flash(f"Invoice {inv.invoice_no} saved and copied to Sales (Sale #{copied_sale.id}).", "success")
                 elif synced_sale:
                     flash(f"Invoice {inv.invoice_no} updated and synced with Sale #{synced_sale.id}.", "success")
@@ -6604,6 +6732,19 @@ def register_cli(app: Flask) -> None:
                 flash(f"Error saving invoice: {exc}", "danger")
 
         suggested_no = inv.invoice_no if inv else _suggest_next_invoice_no(today_ist)
+        product_batches_map = {}
+        for p in products:
+            batches = [
+                {"rate": round(b.rate or 0.0, 2), "qty": round(b.quantity_kg or 0.0, 2)}
+                for b in sorted(p.batches, key=lambda x: (x.rate or 0.0))
+                if (b.quantity_kg or 0.0) > 0
+            ]
+            product_batches_map[p.name] = {
+                "physical": round(p.current_stock_kg or 0.0, 2),
+                "white": round(p.white_stock_kg or 0.0, 2),
+                "valuation_rate": round(p.valuation_rate or 0.0, 2),
+                "batches": batches,
+            }
         return render_template(
             "invoice_form.html",
             inv=inv,
@@ -6611,6 +6752,7 @@ def register_cli(app: Flask) -> None:
             today_str=today_ist.strftime("%Y-%m-%d"),
             clients=clients,
             products=products,
+            product_batches_map=product_batches_map,
             profile=profile,
             is_admin=True,
         )
@@ -6638,7 +6780,7 @@ def register_cli(app: Flask) -> None:
 
         for it in inv.items:
             prod = Product.query.filter_by(name=it.description).first()
-            cost_rate = (prod.valuation_rate or 0.0) if prod else 0.0
+            cost_rate = it.cost_rate if (it.cost_rate is not None and it.cost_rate > 0) else ((prod.valuation_rate or 0.0) if prod else 0.0)
             db.session.add(SaleItem(
                 sale_id=sale.id,
                 product_id=prod.id if prod else None,
@@ -6690,7 +6832,7 @@ def register_cli(app: Flask) -> None:
 
         for it in inv.items:
             prod = Product.query.filter_by(name=it.description).first()
-            cost_rate = (prod.valuation_rate or 0.0) if prod else 0.0
+            cost_rate = it.cost_rate if (it.cost_rate is not None and it.cost_rate > 0) else ((prod.valuation_rate or 0.0) if prod else 0.0)
             db.session.add(SaleItem(
                 sale_id=sale.id,
                 product_id=prod.id if prod else None,
@@ -6764,6 +6906,8 @@ def register_cli(app: Flask) -> None:
         inv_ns = SimpleNamespace(
             id=None,
             linked_sale_id=None,
+            is_cancelled=False,
+            cancel_reason="",
             invoice_no=(request.form.get("invoice_no") or "PREVIEW").strip(),
             invoice_date=inv_date,
             eway_bill_no=(request.form.get("eway_bill_no") or "").strip(),
@@ -6841,6 +6985,45 @@ def register_cli(app: Flask) -> None:
             amount_words=amount_to_indian_words(inv.grand_total),
             is_admin=bool(session.get("user")),
         )
+
+    @app.route("/invoices/<int:inv_id>/cancel", methods=["POST"])
+    def invoice_cancel(inv_id):
+        inv = TaxInvoice.query.get_or_404(inv_id)
+        reason = (request.form.get("cancel_reason") or "").strip()[:300]
+        try:
+            inv.is_cancelled = True
+            inv.cancel_reason = reason or None
+            # If copied to Sales, reverse stock and remove the linked sale
+            if inv.linked_sale_id:
+                sale = Sale.query.get(inv.linked_sale_id)
+                if sale:
+                    was_black = bool(sale.is_black) or (sale.sale_type == "black_bill")
+                    for item in sale.items:
+                        if item.product_id and item.quantity_kg:
+                            prod = Product.query.get(item.product_id)
+                            if prod:
+                                prod.change_stock(item.quantity_kg)
+                                adjust_batch_stock(item.product_id, item.cost_rate_per_kg or 0.0, item.quantity_kg)
+                                sync_product_total_stock(item.product_id)
+                                if not was_black:
+                                    prod.change_white_stock(item.quantity_kg)
+                    db.session.delete(sale)
+                inv.linked_sale_id = None
+            db.session.commit()
+            flash(f"Invoice {inv.invoice_no} marked as CANCELLED (number reserved).", "warning")
+        except Exception as exc:
+            db.session.rollback()
+            flash(f"Error cancelling invoice: {exc}", "danger")
+        return redirect(request.referrer or url_for("invoices_list"))
+
+    @app.route("/invoices/<int:inv_id>/restore", methods=["POST"])
+    def invoice_restore(inv_id):
+        inv = TaxInvoice.query.get_or_404(inv_id)
+        inv.is_cancelled = False
+        inv.cancel_reason = None
+        db.session.commit()
+        flash(f"Invoice {inv.invoice_no} restored to active.", "success")
+        return redirect(request.referrer or url_for("invoices_list"))
 
     @app.route("/invoices/<int:inv_id>/delete", methods=["POST"])
     def invoice_delete(inv_id):

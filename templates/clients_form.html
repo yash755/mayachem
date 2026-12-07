@@ -20,9 +20,45 @@
     <div class="form-text">Positive for Receivable, Negative for Payable</div>
   </div>
 
+  <div class="col-md-6">
+    <label class="form-label">GSTIN / UIN</label>
+    <input type="text" name="gst" class="form-control text-uppercase" value="{{ client.gst if client and client.gst else '' }}" placeholder="e.g. 09AAKFI9291H1ZR">
+  </div>
+
+  <div class="col-md-6">
+    <label class="form-label">Billing State</label>
+    <select name="state" id="newBillState" class="form-select">
+      <option value="">Select state...</option>
+      {% for code, st_name in indian_states %}
+      <option value="{{ st_name }}" {% if client and client.state == st_name %}selected{% endif %}>{{ code }} - {{ st_name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+
   <div class="col-12">
-    <label class="form-label">Address (optional)</label>
-    <textarea name="address" class="form-control" rows="3">{{ client.address if client else '' }}</textarea>
+    <label class="form-label">Billing Address (optional)</label>
+    <textarea name="address" id="newBillAddr" class="form-control" rows="2">{{ client.address if client else '' }}</textarea>
+  </div>
+
+  <div class="col-12">
+    <div class="d-flex justify-content-between align-items-center mb-1">
+      <label class="form-label mb-0">Ship To Address (optional)</label>
+      <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2"
+        onclick="document.getElementById('newShipAddr').value = document.getElementById('newBillAddr').value; document.getElementById('newShipState').value = document.getElementById('newBillState').value;">
+        Same as Billing Address
+      </button>
+    </div>
+    <textarea name="shipping_address" id="newShipAddr" class="form-control" rows="2" placeholder="Leave blank to use Billing Address">{{ client.shipping_address if client and client.shipping_address else '' }}</textarea>
+  </div>
+
+  <div class="col-md-6">
+    <label class="form-label">Ship To State (optional)</label>
+    <select name="shipping_state" id="newShipState" class="form-select">
+      <option value="">Same as Billing State</option>
+      {% for code, st_name in indian_states %}
+      <option value="{{ st_name }}" {% if client and client.shipping_state == st_name %}selected{% endif %}>{{ code }} - {{ st_name }}</option>
+      {% endfor %}
+    </select>
   </div>
   
   <div class="col-md-3">

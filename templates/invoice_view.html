@@ -4,6 +4,7 @@
 {% block head_extra %}
 <style>
   .inv-sheet {
+    position: relative;
     background: #fff;
     width: 210mm;
     min-height: 287mm;
@@ -135,6 +136,20 @@
     font-size: 9.5px;
     margin-top: 4px;
   }
+  .inv-cancelled-watermark {
+    position: absolute;
+    top: 44%;
+    left: 50%;
+    transform: translate(-50%, -50%) rotate(-32deg);
+    font-size: 72px;
+    font-weight: 900;
+    color: rgba(220, 53, 69, 0.24);
+    border: 6px solid rgba(220, 53, 69, 0.24);
+    padding: 8px 28px;
+    letter-spacing: 6px;
+    pointer-events: none;
+    z-index: 10;
+  }
   .page-break {
     page-break-before: always;
     break-before: page;
@@ -156,6 +171,7 @@
 
 {% macro render_invoice_copy(copy_label, extra_class='') %}
 <div class="inv-sheet {{ extra_class }}">
+  {% if inv.is_cancelled %}<div class="inv-cancelled-watermark">CANCELLED</div>{% endif %}
   <div class="inv-header-bar">
     <div class="inv-title">Tax Invoice</div>
     <div class="inv-copy">({{ copy_label }})</div>
@@ -422,6 +438,12 @@
 </div>
 {% endif %}
 
+{% if inv.is_cancelled %}
+<div class="alert alert-danger d-flex justify-content-between align-items-center py-2 mb-3 d-print-none">
+  <span><i class="bi bi-x-octagon me-2"></i><strong>CANCELLED INVOICE</strong>{% if inv.cancel_reason %} — Reason: {{ inv.cancel_reason }}{% endif %}</span>
+</div>
+{% endif %}
+
 <!-- Action Bar (hidden on print) -->
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 d-print-none">
   {% if not is_preview %}
@@ -439,20 +461,32 @@
       <i class="bi bi-file-earmark-pdf me-1"></i>Download PDF
     </button>
     {% if is_admin and not is_preview %}
-    {% if inv.linked_sale_id %}
-    <a href="{{ url_for('sales_form', sale_id=inv.linked_sale_id) }}" class="btn btn-sm btn-outline-success">
-      <i class="bi bi-check2-circle me-1"></i>Sale #{{ inv.linked_sale_id }}
-    </a>
-    {% else %}
-    <form method="post" action="{{ url_for('invoice_copy_to_sale', inv_id=inv.id) }}" class="d-inline" onsubmit="return confirm('Copy this invoice to Sales (White Bill) and deduct stock?');">
-      <button type="submit" class="btn btn-sm btn-outline-success">
-        <i class="bi bi-cart-plus me-1"></i>Copy to Sale
-      </button>
-    </form>
-    {% endif %}
-    <a href="{{ url_for('invoice_form', inv_id=inv.id) }}" class="btn btn-sm btn-outline-dark">
-      <i class="bi bi-pencil me-1"></i>Edit
-    </a>
+      {% if not inv.is_cancelled %}
+        {% if inv.linked_sale_id %}
+        <a href="{{ url_for('sales_form', sale_id=inv.linked_sale_id) }}" class="btn btn-sm btn-outline-success">
+          <i class="bi bi-check2-circle me-1"></i>Sale #{{ inv.linked_sale_id }}
+        </a>
+        {% else %}
+        <form method="post" action="{{ url_for('invoice_copy_to_sale', inv_id=inv.id) }}" class="d-inline" onsubmit="return confirm('Copy this invoice to Sales (White Bill) and deduct stock?');">
+          <button type="submit" class="btn btn-sm btn-outline-success">
+            <i class="bi bi-cart-plus me-1"></i>Copy to Sale
+          </button>
+        </form>
+        {% endif %}
+        <a href="{{ url_for('invoice_form', inv_id=inv.id) }}" class="btn btn-sm btn-outline-dark">
+          <i class="bi bi-pencil me-1"></i>Edit
+        </a>
+        <button type="button" class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#cancelViewModal">
+          <i class="bi bi-x-octagon me-1"></i>Cancel Invoice
+        </button>
+      {% else %}
+        <span class="badge bg-danger align-self-center px-3 py-2">CANCELLED</span>
+        <form method="post" action="{{ url_for('invoice_restore', inv_id=inv.id) }}" class="d-inline" onsubmit="return confirm('Restore invoice {{ inv.invoice_no }}?');">
+          <button type="submit" class="btn btn-sm btn-outline-secondary">
+            <i class="bi bi-arrow-counterclockwise me-1"></i>Restore
+          </button>
+        </form>
+      {% endif %}
     {% endif %}
   </div>
 </div>
@@ -462,6 +496,30 @@
   {{ render_invoice_copy('ORIGINAL FOR RECIPIENT') }}
   {{ render_invoice_copy('DUPLICATE FOR TRANSPORTER', 'page-break') }}
 </div>
+
+{% if is_admin and not is_preview and not inv.is_cancelled %}
+<div class="modal fade d-print-none" id="cancelViewModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="post" action="{{ url_for('invoice_cancel', inv_id=inv.id) }}">
+        <div class="modal-header bg-danger text-white border-0">
+          <h5 class="modal-title fw-bold"><i class="bi bi-x-octagon me-2"></i>Cancel Invoice {{ inv.invoice_no }}</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body p-4">
+          <p class="small text-muted mb-3">The invoice number stays reserved as <strong>CANCELLED</strong>. Any linked sale will be removed and stock restored.</p>
+          <label class="form-label fw-semibold">Cancel Reason *</label>
+          <input type="text" name="cancel_reason" class="form-control" maxlength="300" placeholder="e.g. Wrong GSTIN, Order cancelled..." required>
+        </div>
+        <div class="modal-footer border-0 pt-0 p-4">
+          <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Close</button>
+          <button type="submit" class="btn btn-danger px-4 fw-bold">Confirm Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}

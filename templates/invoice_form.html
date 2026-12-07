@@ -20,7 +20,12 @@
             <option value="{{ c.id }}"
               data-name="{{ c.name }}"
               data-address="{{ c.address or '' }}"
-              data-gst="{{ c.gst or '' }}">{{ c.name }}</option>
+              data-shipping-address="{{ c.shipping_address or '' }}"
+              data-gst="{{ c.gst or '' }}"
+              data-state="{{ c.state or '' }}"
+              data-state-code="{{ c.state_code or '' }}"
+              data-shipping-state="{{ c.shipping_state or '' }}"
+              data-shipping-state-code="{{ c.shipping_state_code or '' }}">{{ c.name }}</option>
             {% endfor %}
           </select>
         </div>
@@ -39,7 +44,13 @@
           </div>
           <div class="col-md-4">
             <label class="form-label small fw-semibold">State Name</label>
-            <input type="text" name="buyer_state" id="buyerState" class="form-control form-control-sm" value="{{ inv.buyer_state if inv else profile.state_name }}">
+            {% set sel_buyer_state = inv.buyer_state if inv else profile.state_name %}
+            <select name="buyer_state" id="buyerState" class="form-select form-select-sm" onchange="onBuyerStateChange()">
+              <option value="">Select state...</option>
+              {% for code, st_name in indian_states %}
+              <option value="{{ st_name }}" data-code="{{ code }}" {% if sel_buyer_state == st_name %}selected{% endif %}>{{ code }} - {{ st_name }}</option>
+              {% endfor %}
+            </select>
           </div>
           <div class="col-md-2">
             <label class="form-label small fw-semibold">Code</label>
@@ -47,18 +58,23 @@
           </div>
           <div class="col-12">
             <label class="form-label small fw-semibold">Place of Supply</label>
-            <input type="text" name="place_of_supply" id="placeOfSupply" class="form-control form-control-sm" value="{{ inv.place_of_supply if inv else profile.state_name }}">
+            {% set sel_pos = inv.place_of_supply if inv else profile.state_name %}
+            <select name="place_of_supply" id="placeOfSupply" class="form-select form-select-sm">
+              <option value="">Select state...</option>
+              {% for code, st_name in indian_states %}
+              <option value="{{ st_name }}" {% if sel_pos == st_name %}selected{% endif %}>{{ code }} - {{ st_name }}</option>
+              {% endfor %}
+            </select>
           </div>
         </div>
 
         <hr class="my-3">
         <div class="form-check mb-2">
           <input class="form-check-input" type="checkbox" name="same_as_buyer" id="sameAsBuyer"
-            {% if not inv or (inv.consignee_name == inv.buyer_name and inv.consignee_address == inv.buyer_address) %}checked{% endif %}
             onchange="toggleConsignee()">
           <label class="form-check-label fw-semibold small" for="sameAsBuyer">Consignee (Ship to) same as Buyer</label>
         </div>
-        <div id="consigneeFields" class="row g-2" style="display: none;">
+        <div id="consigneeFields" class="row g-2">
           <div class="col-12">
             <label class="form-label small fw-semibold">Consignee Name</label>
             <input type="text" name="consignee_name" class="form-control form-control-sm" value="{{ inv.consignee_name if inv else '' }}">
@@ -73,11 +89,16 @@
           </div>
           <div class="col-md-4">
             <label class="form-label small fw-semibold">State Name</label>
-            <input type="text" name="consignee_state" class="form-control form-control-sm" value="{{ inv.consignee_state if inv else '' }}">
+            <select name="consignee_state" id="consigneeState" class="form-select form-select-sm" onchange="onConsigneeStateChange()">
+              <option value="">Select state...</option>
+              {% for code, st_name in indian_states %}
+              <option value="{{ st_name }}" data-code="{{ code }}" {% if inv and inv.consignee_state == st_name %}selected{% endif %}>{{ code }} - {{ st_name }}</option>
+              {% endfor %}
+            </select>
           </div>
           <div class="col-md-2">
             <label class="form-label small fw-semibold">Code</label>
-            <input type="text" name="consignee_state_code" class="form-control form-control-sm" value="{{ inv.consignee_state_code if inv else '' }}">
+            <input type="text" name="consignee_state_code" id="consigneeStateCode" class="form-control form-control-sm" value="{{ inv.consignee_state_code if inv else '' }}">
           </div>
         </div>
       </div>
@@ -188,7 +209,7 @@
                 {% set found_in_list = namespace(ok=false) %}
                 {% for p in products %}
                   {% if it and it.description == p.name %}{% set found_in_list.ok = true %}{% endif %}
-                  <option value="{{ p.name }}" data-hsn="{{ p.hsn_code or '' }}" {% if it and it.description == p.name %}selected{% endif %}>
+                  <option value="{{ p.name }}" data-hsn="{{ p.hsn_code or '' }}" data-gst="{{ p.gst_rate if p.gst_rate is not none else 18 }}" {% if it and it.description == p.name %}selected{% endif %}>
                     {{ p.name }}{% if p.hsn_code %} ({{ p.hsn_code }}){% endif %}
                   </option>
                 {% endfor %}
@@ -196,6 +217,8 @@
                   <option value="{{ it.description }}" data-hsn="{{ it.hsn_sac or '' }}" selected>{{ it.description }}</option>
                 {% endif %}
               </select>
+              <input type="hidden" name="item_cost_rate[]" class="item-cost-rate" value="{{ it.cost_rate if it and it.cost_rate is not none else '' }}">
+              <div class="item-stock-info mt-1"></div>
             </td>
             <td><input type="text" name="item_hsn[]" class="form-control form-control-sm item-hsn" value="{{ it.hsn_sac if it else '' }}"></td>
             <td><input type="number" step="0.001" name="item_qty[]" class="form-control form-control-sm item-qty" value="{{ it.quantity if it else '' }}" oninput="recalcTotals()" required></td>
@@ -236,6 +259,23 @@
     </div>
   </div>
 
+  <!-- Cancel Option -->
+  <div class="card border-0 shadow-sm p-3 mb-3">
+    <div class="form-check form-switch">
+      <input class="form-check-input" type="checkbox" name="is_cancelled" id="isCancelledCheck"
+        {% if inv and inv.is_cancelled %}checked{% endif %} onchange="toggleCancelledMode()">
+      <label class="form-check-label fw-semibold text-danger" for="isCancelledCheck">
+        Mark this Invoice as Cancelled (reserve invoice number only)
+      </label>
+    </div>
+    <div id="cancelReasonWrap" class="mt-2" style="display: none;">
+      <label class="form-label small fw-semibold">Cancel Reason *</label>
+      <input type="text" name="cancel_reason" id="cancelReasonField" class="form-control form-control-sm" maxlength="300"
+        value="{{ inv.cancel_reason if inv and inv.cancel_reason else '' }}" placeholder="e.g. Wrong GSTIN, Order cancelled, Skipped number...">
+      <div class="form-text">Buyer &amp; items are optional when saving a cancelled invoice. It will stay in the list as CANCELLED and will not copy to Sales.</div>
+    </div>
+  </div>
+
   <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
     <div>
       {% if inv and inv.linked_sale_id %}
@@ -244,7 +284,7 @@
         </span>
       {% else %}
         <div class="form-check">
-          <input class="form-check-input" type="checkbox" name="copy_to_sale" id="copyToSaleCheck" {% if not inv %}checked{% endif %}>
+          <input class="form-check-input" type="checkbox" name="copy_to_sale" id="copyToSaleCheck">
           <label class="form-check-label fw-semibold" for="copyToSaleCheck">
             Also copy to Sales (White Bill &amp; deduct stock)
           </label>
@@ -267,12 +307,60 @@
 
 {% block scripts %}
 <script>
+const SELLER_STATE = {{ (profile.state_name or '')|tojson }};
+
 function fillBuyerFromClient(sel) {
   const opt = sel.options[sel.selectedIndex];
   if (!opt || !opt.value) return;
-  document.getElementById('buyerName').value = opt.dataset.name || '';
-  document.getElementById('buyerAddress').value = opt.dataset.address || '';
-  document.getElementById('buyerGstin').value = opt.dataset.gst || '';
+  const name = opt.dataset.name || '';
+  const billAddr = opt.dataset.address || '';
+  const shipAddr = (opt.dataset.shippingAddress || '').trim();
+  const gst = opt.dataset.gst || '';
+  const billSt = opt.dataset.state || '';
+  const billStCode = opt.dataset.stateCode || '';
+  const shipSt = (opt.dataset.shippingState || '').trim() || billSt;
+  const shipStCode = (opt.dataset.shippingStateCode || '').trim() || billStCode;
+
+  // Buyer (Bill to)
+  document.getElementById('buyerName').value = name;
+  document.getElementById('buyerAddress').value = billAddr;
+  document.getElementById('buyerGstin').value = gst;
+  if (billSt) {
+    document.getElementById('buyerState').value = billSt;
+    onBuyerStateChange();
+  }
+
+  // Consignee (Ship to) — always visible & auto-filled
+  const sameChk = document.getElementById('sameAsBuyer');
+  sameChk.checked = false;
+  toggleConsignee();
+  document.querySelector('input[name="consignee_name"]').value = name;
+  document.querySelector('textarea[name="consignee_address"]').value = shipAddr || billAddr;
+  document.querySelector('input[name="consignee_gstin"]').value = gst;
+  if (shipSt) {
+    document.getElementById('consigneeState').value = shipSt;
+    document.getElementById('consigneeStateCode').value = shipStCode;
+  }
+}
+
+function onBuyerStateChange() {
+  const sel = document.getElementById('buyerState');
+  const opt = sel.options[sel.selectedIndex];
+  const code = (opt && opt.dataset.code) ? opt.dataset.code : '';
+  document.getElementById('buyerStateCode').value = code;
+  if (sel.value) {
+    document.getElementById('placeOfSupply').value = sel.value;
+    if (SELLER_STATE) {
+      document.getElementById('taxType').value = (sel.value.toLowerCase() === SELLER_STATE.toLowerCase()) ? 'cgst_sgst' : 'igst';
+      recalcTotals();
+    }
+  }
+}
+
+function onConsigneeStateChange() {
+  const sel = document.getElementById('consigneeState');
+  const opt = sel.options[sel.selectedIndex];
+  document.getElementById('consigneeStateCode').value = (opt && opt.dataset.code) ? opt.dataset.code : '';
 }
 
 function toggleConsignee() {
@@ -280,26 +368,90 @@ function toggleConsignee() {
   document.getElementById('consigneeFields').style.display = checked ? 'none' : 'flex';
 }
 
+const PRODUCT_BATCHES = {{ product_batches_map|tojson }};
+
 const PRODUCT_OPTIONS_HTML = `
   <option value="">Select product...</option>
   {% for p in products %}
-  <option value="{{ p.name }}" data-hsn="{{ p.hsn_code or '' }}">{{ p.name }}{% if p.hsn_code %} ({{ p.hsn_code }}){% endif %}</option>
+  <option value="{{ p.name }}" data-hsn="{{ p.hsn_code or '' }}" data-gst="{{ p.gst_rate if p.gst_rate is not none else 18 }}">{{ p.name }}{% if p.hsn_code %} ({{ p.hsn_code }}){% endif %}</option>
   {% endfor %}
 `;
 
+function renderBatchInfo(tr) {
+  const sel = tr.querySelector('.item-product');
+  const box = tr.querySelector('.item-stock-info');
+  const costInput = tr.querySelector('.item-cost-rate');
+  if (!sel || !box) return;
+  const info = PRODUCT_BATCHES[sel.value];
+  if (!info) {
+    box.innerHTML = '';
+    return;
+  }
+  const curCost = parseFloat(costInput.value);
+  const sellRate = parseFloat(tr.querySelector('.item-rate')?.value);
+  let html = `<div class="text-muted" style="font-size:0.75rem;">Stock: <strong>${info.physical} kg</strong> (White: ${info.white} kg)`;
+  if (!isNaN(curCost) && curCost > 0 && !isNaN(sellRate) && sellRate > 0) {
+    const margin = (sellRate - curCost).toFixed(2);
+    const cls = (sellRate - curCost) >= 0 ? 'text-success' : 'text-danger';
+    html += ` · <span class="${cls} fw-semibold">Margin: ${margin >= 0 ? '+' : ''}₹${margin}/kg</span>`;
+  }
+  html += `</div>`;
+  if (info.batches && info.batches.length) {
+    html += `<div class="d-flex flex-wrap gap-1 mt-1">`;
+    info.batches.forEach(b => {
+      const active = (!isNaN(curCost) && Math.abs(curCost - b.rate) < 0.005);
+      html += `<button type="button" class="btn btn-sm py-0 px-2 ${active ? 'btn-primary' : 'btn-outline-secondary'}" style="font-size:0.72rem;" ` +
+              `onclick="selectBatchCost(this, ${b.rate})">₹${b.rate}/kg (${b.qty} kg)</button>`;
+    });
+    html += `</div>`;
+  }
+  box.innerHTML = html;
+}
+
+function selectBatchCost(btn, rate) {
+  const tr = btn.closest('tr');
+  tr.querySelector('.item-cost-rate').value = rate;
+  renderBatchInfo(tr);
+}
+
 function onProductSelect(sel) {
+  const tr = sel.closest('tr');
   const opt = sel.options[sel.selectedIndex];
   if (!opt) return;
-  const hsnInput = sel.closest('tr').querySelector('.item-hsn');
+  const hsnInput = tr.querySelector('.item-hsn');
   if (hsnInput) {
     hsnInput.value = opt.dataset.hsn || '';
+  }
+  // Auto-select first available batch cost rate if none selected yet
+  const info = PRODUCT_BATCHES[sel.value];
+  const costInput = tr.querySelector('.item-cost-rate');
+  if (info && info.batches && info.batches.length) {
+    costInput.value = info.batches[0].rate;
+  } else if (info && info.valuation_rate) {
+    costInput.value = info.valuation_rate;
+  } else {
+    costInput.value = '';
+  }
+  renderBatchInfo(tr);
+
+  const gst = parseFloat(opt.dataset.gst);
+  if (!isNaN(gst) && gst >= 0) {
+    const half = Math.round((gst / 2) * 100) / 100;
+    document.getElementById('cgstRate').value = half;
+    document.getElementById('sgstRate').value = half;
+    document.getElementById('igstRate').value = gst;
+    recalcTotals();
   }
 }
 
 function addItemRow() {
   const tr = document.createElement('tr');
   tr.innerHTML = `
-    <td><select name="item_desc[]" class="form-select form-select-sm item-product" onchange="onProductSelect(this)" required>${PRODUCT_OPTIONS_HTML}</select></td>
+    <td>
+      <select name="item_desc[]" class="form-select form-select-sm item-product" onchange="onProductSelect(this)" required>${PRODUCT_OPTIONS_HTML}</select>
+      <input type="hidden" name="item_cost_rate[]" class="item-cost-rate" value="">
+      <div class="item-stock-info mt-1"></div>
+    </td>
     <td><input type="text" name="item_hsn[]" class="form-control form-control-sm item-hsn"></td>
     <td><input type="number" step="0.001" name="item_qty[]" class="form-control form-control-sm item-qty" oninput="recalcTotals()" required></td>
     <td><input type="number" step="0.01" name="item_rate[]" class="form-control form-control-sm item-rate" oninput="recalcTotals()" required></td>
@@ -325,6 +477,7 @@ function recalcTotals() {
     const r = parseFloat(tr.querySelector('.item-rate').value) || 0;
     const amt = Math.round(q * r * 100) / 100;
     tr.querySelector('.item-amt').textContent = amt.toFixed(2);
+    renderBatchInfo(tr);
     sub += amt;
   });
   const taxType = document.getElementById('taxType').value;
@@ -350,7 +503,23 @@ function recalcTotals() {
   document.getElementById('prevGrand').textContent = grand.toFixed(2);
 }
 
+function toggleCancelledMode() {
+  const isCanc = document.getElementById('isCancelledCheck').checked;
+  document.getElementById('cancelReasonWrap').style.display = isCanc ? 'block' : 'none';
+  document.getElementById('cancelReasonField').required = isCanc;
+  document.getElementById('buyerName').required = !isCanc;
+  document.querySelectorAll('.item-product, .item-qty, .item-rate').forEach(el => {
+    el.required = !isCanc;
+  });
+  const copyChk = document.getElementById('copyToSaleCheck');
+  if (copyChk) {
+    if (isCanc) copyChk.checked = false;
+    copyChk.disabled = isCanc;
+  }
+}
+
 toggleConsignee();
+toggleCancelledMode();
 recalcTotals();
 </script>
 {% endblock %}
