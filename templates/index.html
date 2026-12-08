@@ -335,6 +335,21 @@
         </h5>
       </div>
 
+      <div class="col-6 col-md-2">
+        <small class="text-muted">
+          Target Left / Sold
+          <i class="bi bi-info-circle-fill ms-1" style="font-size: 0.7rem; cursor: help;"
+             data-bs-toggle="tooltip"
+             data-bs-title="Additional kg needed to reach ₹0 Net P/L using past 2 months avg profit/kg (falls back to ₹1/kg if no data)"></i>
+        </small>
+        <h5 class="mb-0 {% if current_data.target_kg_left == 0 %}text-success{% else %}text-danger{% endif %}">
+          {{ current_data.target_kg_left }} / {{ current_data.qty }} kg
+        </h5>
+        <small class="text-muted" style="font-size: 0.72rem;">
+          Avg 2m: <strong>₹ {{ current_data.avg_profit_per_kg }}/kg</strong>
+        </small>
+      </div>
+
     </div>
   </div>
 </div>

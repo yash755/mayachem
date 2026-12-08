@@ -1619,7 +1619,7 @@ def register_routes(app: Flask) -> None:
             not_yet_given = float(not_given_expense_monthly.get(ym, 0) or 0)
 
             gross_pl = sp - (cp + freight)
-            net_pl = gross_pl - expense
+            net_pl = gross_pl - (expense + not_yet_given)
 
             monthly.insert(0, { # Insert at 0 to get chronological order for charts
                 "ym": ym,
@@ -1665,6 +1665,23 @@ def register_routes(app: Flask) -> None:
         current_gross_pl = current.get("gross_pl", 0)
         current_given_exp = current["expense"]
         current_not_given_exp = current.get("not_yet_given", 0)
+        current_net_pl = round(current_gross_pl - (current_given_exp + current_not_given_exp), 2)
+
+        # Past 2 calendar months avg profit/kg (Profit Before Expenses / Qty Sold)
+        cur_yr, cur_mo = map(int, current_ym.split("-"))
+        cur_month_start = date(cur_yr, cur_mo, 1)
+        prev2_mo = cur_mo - 2
+        prev2_yr = cur_yr
+        if prev2_mo <= 0:
+            prev2_mo += 12
+            prev2_yr -= 1
+        prev2_start = date(prev2_yr, prev2_mo, 1)
+        prev2_sales = Sale.query.filter(Sale.date >= prev2_start, Sale.date < cur_month_start).all()
+        prev2_qty = sum((s.total_qty or 0.0) for s in prev2_sales)
+        prev2_gross_pl = sum((s.pl() or 0.0) for s in prev2_sales)
+        avg_profit_per_kg = round(prev2_gross_pl / prev2_qty, 2) if prev2_qty > 0 else 0.0
+        effective_rate = avg_profit_per_kg if avg_profit_per_kg > 0 else 1.0
+        target_kg_left = 0 if current_net_pl >= 0 else round(abs(current_net_pl) / effective_rate)
 
         current_data = {
             "ym": current_ym,
@@ -1675,7 +1692,9 @@ def register_routes(app: Flask) -> None:
             "gross_pl": current_gross_pl,
             "expense": current_given_exp,
             "not_yet_given": current_not_given_exp,
-            "pl": round(current_gross_pl - (current_given_exp + current_not_given_exp), 2)
+            "pl": current_net_pl,
+            "avg_profit_per_kg": avg_profit_per_kg,
+            "target_kg_left": target_kg_left,
         }
 
         # --------------------------------------------------
@@ -4714,7 +4733,7 @@ def register_routes(app: Flask) -> None:
             not_yet_given = float(not_given_expense_monthly.get(ym, 0) or 0)
 
             gross_pl = sp - (cp + freight)
-            net_pl = gross_pl - expense
+            net_pl = gross_pl - (expense + not_yet_given)
 
             monthly.insert(0, {
                 "ym": ym,
