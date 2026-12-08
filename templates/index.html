@@ -216,7 +216,8 @@
   <div class="card-body">
     <div class="d-flex justify-content-between mb-2">
       <span class="fw-semibold">Fixed Costs Paid: ₹{{ "%.2f"|format(target_earned) }}</span>
-      <span class="fw-semibold text-muted">Goal: ₹{{ "%.2f"|format(total_monthly_target) }}</span>
+      {% set goal_tons = (total_monthly_target / (current_data.effective_rate or 1.0)) / 1000.0 %}
+      <span class="fw-semibold text-muted">Goal: ₹{{ "%.2f"|format(total_monthly_target) }} / {{ "%.2f"|format(goal_tons) }} ton</span>
     </div>
     
     <div class="progress mb-3" style="height: 25px;">
@@ -340,10 +341,10 @@
           Target Left / Sold
           <i class="bi bi-info-circle-fill ms-1" style="font-size: 0.7rem; cursor: help;"
              data-bs-toggle="tooltip"
-             data-bs-title="Additional kg needed to reach ₹0 Net P/L using past 2 months avg profit/kg (falls back to ₹1/kg if no data)"></i>
+             data-bs-title="Additional tons needed to reach ₹0 Net P/L using past 2 months avg profit/kg (1 ton = 1,000 kg)"></i>
         </small>
         <h5 class="mb-0 {% if current_data.target_kg_left == 0 %}text-success{% else %}text-danger{% endif %}">
-          {{ current_data.target_kg_left }} / {{ current_data.qty }} kg
+          {{ "%.2f"|format(current_data.target_ton_left) }} / {{ "%.2f"|format(current_data.qty_ton) }} ton
         </h5>
         <small class="text-muted" style="font-size: 0.72rem;">
           Avg 2m: <strong>₹ {{ current_data.avg_profit_per_kg }}/kg</strong>
@@ -386,7 +387,7 @@
             Net Profit 
             <i class="bi bi-info-circle-fill ms-1" aria-hidden="true" style="cursor: help;"
                data-bs-toggle="tooltip"
-               data-bs-title="Sales - (Cost + Freight + Given Expense)"></i>
+               data-bs-title="Sales - (Cost + Freight + Given Expense + Not Yet Given)"></i>
           </th>
         </tr>
       </thead>

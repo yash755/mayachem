@@ -1694,7 +1694,10 @@ def register_routes(app: Flask) -> None:
             "not_yet_given": current_not_given_exp,
             "pl": current_net_pl,
             "avg_profit_per_kg": avg_profit_per_kg,
+            "effective_rate": effective_rate,
             "target_kg_left": target_kg_left,
+            "target_ton_left": round(target_kg_left / 1000.0, 2),
+            "qty_ton": round((current["qty_kg"] or 0.0) / 1000.0, 2),
         }
 
         # --------------------------------------------------
