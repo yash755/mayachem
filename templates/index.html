@@ -453,7 +453,7 @@ document.addEventListener('DOMContentLoaded', function() {
     📈 Monthly Performance
   </div>
 
-  <div class="table-responsive">
+  <div class="table-responsive d-none d-md-block">
     <table class="table table-striped mb-0">
 
       <thead class="table-dark">
@@ -503,6 +503,50 @@ document.addEventListener('DOMContentLoaded', function() {
 
     </table>
   </div>
+
+  <!-- Mobile Cards: Monthly Performance -->
+  <div class="d-block d-md-none p-2 bg-light">
+    {% for m in monthly %}
+    <div class="card border-0 shadow-sm mb-2 rounded-3">
+      <div class="card-body p-3">
+        <div class="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">
+          <span class="fw-bold text-dark">{{ m.ym }}</span>
+          <span class="fw-bold {% if m.pl >= 0 %}text-success{% else %}text-danger{% endif %}">
+            Net: ₹ {{ m.pl }}
+          </span>
+        </div>
+        <div class="row g-2 small">
+          <div class="col-6">
+            <span class="text-muted d-block" style="font-size:0.72rem;">Qty</span>
+            <strong>{{ m.qty_kg }} kg</strong>
+          </div>
+          <div class="col-6 text-end">
+            <span class="text-muted d-block" style="font-size:0.72rem;">Sales</span>
+            <strong>₹ {{ m.sp }}</strong>
+          </div>
+          <div class="col-6">
+            <span class="text-muted d-block" style="font-size:0.72rem;">Cost / Freight</span>
+            <span>₹ {{ m.cp }} / ₹ {{ m.freight }}</span>
+          </div>
+          <div class="col-6 text-end">
+            <span class="text-muted d-block" style="font-size:0.72rem;">Profit Before Exp.</span>
+            <strong class="{% if m.gross_pl >= 0 %}text-primary{% else %}text-danger{% endif %}">₹ {{ m.gross_pl }}</strong>
+          </div>
+          <div class="col-6">
+            <span class="text-muted d-block" style="font-size:0.72rem;">Expense (Given)</span>
+            <span class="text-danger fw-semibold">₹ {{ m.expense }}</span>
+          </div>
+          <div class="col-6 text-end">
+            <span class="text-muted d-block" style="font-size:0.72rem;">Not Yet Given</span>
+            <span class="fw-semibold" style="color: #fd7e14;">₹ {{ m.not_yet_given }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    {% else %}
+    <div class="text-center text-muted py-3 small">No monthly data yet.</div>
+    {% endfor %}
+  </div>
 </div>
 
 
@@ -515,7 +559,7 @@ document.addEventListener('DOMContentLoaded', function() {
     🧾 Latest Sales
   </div>
 
-  <div class="table-responsive">
+  <div class="table-responsive d-none d-md-block">
     <table class="table table-sm table-hover mb-0">
 
       <thead class="table-light">
@@ -555,6 +599,29 @@ bg-danger
       </tbody>
 
     </table>
+  </div>
+
+  <!-- Mobile Cards: Latest Sales -->
+  <div class="d-block d-md-none p-2 bg-light">
+    {% for s in latest %}
+    <div class="card border-0 shadow-sm mb-2 rounded-3">
+      <div class="card-body p-3">
+        <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+          <div class="fw-bold text-dark">{{ s.client_name }}</div>
+          <span class="badge {% if s.payment_status()=='Paid' %}bg-success{% elif s.payment_status()=='Partial' %}bg-warning text-dark{% else %}bg-danger{% endif %}">
+            {{ s.payment_status() }}
+          </span>
+        </div>
+        <div class="d-flex justify-content-between align-items-center small text-muted mt-2">
+          <span><i class="bi bi-calendar3 me-1"></i>{{ s.date }}</span>
+          <span>{{ s.total_qty }} kg</span>
+          <strong class="text-dark">₹ {{ s.total_amount() }}</strong>
+        </div>
+      </div>
+    </div>
+    {% else %}
+    <div class="text-center text-muted py-3 small">No recent sales.</div>
+    {% endfor %}
   </div>
 
 </div>
