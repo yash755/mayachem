@@ -1835,6 +1835,94 @@ def register_routes(app: Flask) -> None:
         products = Product.query.order_by(Product.current_stock_kg.desc()).limit(3).all()
 
         # --------------------------------------------------
+        # MONTHLY SALES FORECASTER (TONS, LAST 3 MONTHS)
+        # --------------------------------------------------
+        import calendar
+        today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        days_in_month = calendar.monthrange(cur_yr, cur_mo)[1]
+        today_day = min(today_ist.day, days_in_month) if (today_ist.year == cur_yr and today_ist.month == cur_mo) else days_in_month
+
+        # Previous 3 calendar months start/end
+        prev3_months = []
+        y_tmp, m_tmp = cur_yr, cur_mo
+        for _ in range(3):
+            m_tmp -= 1
+            if m_tmp <= 0:
+                m_tmp = 12
+                y_tmp -= 1
+            m_days = calendar.monthrange(y_tmp, m_tmp)[1]
+            prev3_months.append((date(y_tmp, m_tmp, 1), date(y_tmp, m_tmp, m_days)))
+
+        earliest_prev3 = prev3_months[-1][0]
+        cur_next_yr, cur_next_mo = (cur_yr + 1, 1) if cur_mo == 12 else (cur_yr, cur_mo + 1)
+        cur_next_start = date(cur_next_yr, cur_next_mo, 1)
+
+        fc_sales = Sale.query.filter(Sale.date >= earliest_prev3, Sale.date < cur_next_start).all()
+
+        # Accumulate daily kg per (year, month)
+        daily_kg = {}
+        for s in fc_sales:
+            key = (s.date.year, s.date.month)
+            if key not in daily_kg:
+                daily_kg[key] = [0.0] * 32
+            daily_kg[key][s.date.day] += (s.total_qty or 0.0)
+
+        # Average cumulative tons across the 3 prior months
+        avg3_series = []
+        prev3_cum = []
+        for ms, _me in prev3_months:
+            arr = daily_kg.get((ms.year, ms.month), [0.0] * 32)
+            cum = []
+            running = 0.0
+            for d in range(1, days_in_month + 1):
+                running += arr[d] if d < len(arr) else 0.0
+                cum.append(running / 1000.0)
+            prev3_cum.append(cum)
+        for idx in range(days_in_month):
+            avg3_series.append(round(sum(c[idx] for c in prev3_cum) / 3.0, 2))
+
+        # Actual cumulative tons this month up to today_day
+        cur_arr = daily_kg.get((cur_yr, cur_mo), [0.0] * 32)
+        actual_series = []
+        running = 0.0
+        for d in range(1, days_in_month + 1):
+            if d <= today_day:
+                running += cur_arr[d]
+                actual_series.append(round(running / 1000.0, 2))
+            else:
+                actual_series.append(None)
+
+        actual_so_far = actual_series[today_day - 1] if today_day >= 1 else 0.0
+        daily_rate = (actual_so_far / today_day) if today_day > 0 else 0.0
+        projected_series = []
+        for d in range(1, days_in_month + 1):
+            if d < today_day:
+                projected_series.append(None)
+            elif d == today_day:
+                projected_series.append(actual_so_far)
+            else:
+                projected_series.append(round(actual_so_far + daily_rate * (d - today_day), 2))
+
+        avg3_total = avg3_series[-1] if avg3_series else 0.0
+        avg3_expected_today = avg3_series[today_day - 1] if today_day >= 1 else 0.0
+        projected_month_end = projected_series[-1] if projected_series else actual_so_far
+        pace_diff = round(actual_so_far - avg3_expected_today, 2)
+
+        forecast_data = {
+            "labels": [f"Day {d}" for d in range(1, days_in_month + 1)],
+            "avg3_series": avg3_series,
+            "actual_series": actual_series,
+            "projected_series": projected_series,
+            "actual_so_far": actual_so_far,
+            "projected_month_end": projected_month_end,
+            "avg3_total": avg3_total,
+            "avg3_expected_today": avg3_expected_today,
+            "pace_diff": pace_diff,
+            "today_day": today_day,
+            "days_in_month": days_in_month,
+        }
+
+        # --------------------------------------------------
         # RENDER
         # --------------------------------------------------
         return render_template(
@@ -1855,6 +1943,7 @@ def register_routes(app: Flask) -> None:
             latest=latest,
             monthly=monthly,
             current_data=current_data,
+            forecast_data=forecast_data,
             products=products,
             total_net_profit=total_net_profit,
             total_sale_pending=total_sale_pending,

@@ -355,6 +355,94 @@
   </div>
 </div>
 
+<!-- ===================== -->
+<!-- MONTHLY SALES FORECASTER (TONS) -->
+<!-- ===================== -->
+<div class="card shadow-sm mb-4">
+  <div class="card-header bg-white fw-bold d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span>📈 Monthly Sales Forecaster ({{ current_data.ym }}) <small class="text-muted fw-normal">— based on last 3 months avg</small></span>
+    <div class="d-flex flex-wrap gap-2 small">
+      <span class="badge bg-primary-subtle text-primary border">Sold (Day {{ forecast_data.today_day }}): {{ "%.2f"|format(forecast_data.actual_so_far) }} ton</span>
+      <span class="badge bg-warning-subtle text-dark border">Projected End: {{ "%.2f"|format(forecast_data.projected_month_end) }} ton</span>
+      <span class="badge bg-secondary-subtle text-dark border">3-Mo Avg: {{ "%.2f"|format(forecast_data.avg3_total) }} ton</span>
+      {% if forecast_data.pace_diff >= 0 %}
+        <span class="badge bg-success">+{{ "%.2f"|format(forecast_data.pace_diff) }} ton Ahead</span>
+      {% else %}
+        <span class="badge bg-danger">{{ "%.2f"|format(forecast_data.pace_diff) }} ton Behind</span>
+      {% endif %}
+    </div>
+  </div>
+  <div class="card-body">
+    <div style="height: 280px;">
+      <canvas id="monthlyForecastChart"></canvas>
+    </div>
+  </div>
+</div>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const ctx = document.getElementById('monthlyForecastChart');
+  if (!ctx || typeof Chart === 'undefined') return;
+  const fc = {{ forecast_data|tojson }};
+  new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: fc.labels,
+      datasets: [
+        {
+          label: '3-Month Avg Forecast (ton)',
+          data: fc.avg3_series,
+          borderColor: '#6c757d',
+          borderDash: [6, 4],
+          borderWidth: 2,
+          pointRadius: 0,
+          tension: 0.25,
+          fill: false
+        },
+        {
+          label: 'Actual Sold This Month (ton)',
+          data: fc.actual_series,
+          borderColor: '#0d6efd',
+          backgroundColor: 'rgba(13, 110, 253, 0.08)',
+          borderWidth: 3,
+          pointRadius: 2,
+          tension: 0.2,
+          fill: true
+        },
+        {
+          label: 'Projected Month-End Pace (ton)',
+          data: fc.projected_series,
+          borderColor: fc.pace_diff >= 0 ? '#198754' : '#fd7e14',
+          borderDash: [3, 4],
+          borderWidth: 2.5,
+          pointRadius: 0,
+          tension: 0.1,
+          fill: false
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { position: 'bottom' },
+        tooltip: {
+          callbacks: {
+            label: (c) => c.parsed.y !== null ? `${c.dataset.label}: ${c.parsed.y.toFixed(2)} ton` : null
+          }
+        }
+      },
+      scales: {
+        y: {
+          beginAtZero: true,
+          title: { display: true, text: 'Cumulative Tons' }
+        }
+      }
+    }
+  });
+});
+</script>
+
 
 <!-- ===================== -->
 <!-- MONTHLY PERFORMANCE -->
