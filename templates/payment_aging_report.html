@@ -3,11 +3,16 @@
 
 {% block content %}
 <div class="container-fluid">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <h3><i class="bi bi-hourglass-split me-2 text-primary"></i>Payment Aging Report</h3>
-        <a href="{{ url_for('outstanding_report') }}" class="btn btn-outline-secondary">
-            <i class="bi bi-arrow-left me-1"></i> Back to Reports
-        </a>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+        <h3 class="mb-0"><i class="bi bi-hourglass-split me-2 text-primary"></i>Payment Aging Report</h3>
+        <div class="d-flex gap-2">
+            <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#agingSettingsModal">
+                <i class="bi bi-sliders me-1"></i> Risk Settings
+            </button>
+            <a href="{{ url_for('outstanding_report') }}" class="btn btn-outline-secondary">
+                <i class="bi bi-arrow-left me-1"></i> Back to Reports
+            </a>
+        </div>
     </div>
 
     <!-- Summary Buckets -->
@@ -19,11 +24,11 @@
                     <h6 class="text-uppercase text-muted fw-bold small mb-2">{{ bucket }}</h6>
                     <h2 class="mb-1 text-primary">₹{{ "%.0f"|format(data.amount) }}</h2>
                     <div
-                        class="small fw-semibold {% if bucket == '31+ Days' %}text-danger{% else %}text-muted{% endif %}">
+                        class="small fw-semibold {% if data.level == 'high' %}text-danger{% else %}text-muted{% endif %}">
                         {{ data.count }} Pending Invoices
                     </div>
                     <div class="progress mt-3" style="height: 6px;">
-                        <div class="progress-bar {% if bucket == '31+ Days' %}bg-danger{% elif bucket == '16-30 Days' %}bg-warning{% else %}bg-success{% endif %}"
+                        <div class="progress-bar {% if data.level == 'high' %}bg-danger{% elif data.level == 'medium' %}bg-warning{% else %}bg-success{% endif %}"
                             role="progressbar" style="width: {{ data.pct }}%" aria-valuenow="{{ data.pct }}"
                             aria-valuemin="0" aria-valuemax="100"></div>
                     </div>
@@ -58,16 +63,18 @@
                             <td class="ps-4 text-muted">{{ item.date.strftime("%d-%m-%Y") }}</td>
                             <td><a href="{{ url_for('sales_form', sale_id=item.id) }}"
                                     class="text-decoration-none fw-medium">#{{ item.id }}</a></td>
-                            <td class="fw-medium">{{ item.client }}</td>
+                            <td class="fw-medium">
+                                <a href="{{ url_for('party_ledger', party_type='client', name=item.client) }}" class="text-decoration-none fw-semibold">{{ item.client }}</a>
+                            </td>
                             <td class="text-end fw-bold text-danger">₹{{ "%.0f"|format(item.balance) }}</td>
                             <td class="text-center">
                                 <span class="badge bg-light text-dark border">{{ item.age }} Days</span>
                             </td>
                             <td class="text-center pe-4">
-                                {% if item.age > 30 %}
+                                {% if item.age > medium_days %}
                                 <span class="badge bg-danger px-3 py-2 rounded-pill"><i
                                         class="bi bi-exclamation-triangle-fill me-1"></i> High Risk</span>
-                                {% elif item.age > 15 %}
+                                {% elif item.age > healthy_days %}
                                 <span class="badge bg-warning text-dark px-3 py-2 rounded-pill"><i
                                         class="bi bi-clock-fill me-1"></i> Medium Risk</span>
                                 {% else %}
@@ -93,7 +100,9 @@
                     <div class="card-body p-3">
                         <div class="d-flex justify-content-between align-items-start mb-2">
                             <div>
-                                <h6 class="mb-0 fw-bold">{{ item.client }}</h6>
+                                <h6 class="mb-0 fw-bold">
+                                    <a href="{{ url_for('party_ledger', party_type='client', name=item.client) }}" class="text-decoration-none">{{ item.client }}</a>
+                                </h6>
                                 <div class="text-muted small mt-1">
                                     <a href="{{ url_for('sales_form', sale_id=item.id) }}" class="text-decoration-none">#{{ item.id }}</a> 
                                     • {{ item.date.strftime("%d-%m-%Y") }}
@@ -106,9 +115,9 @@
                         </div>
                         <div class="d-flex justify-content-between align-items-center mt-3 border-top pt-2">
                             <span class="small text-muted">Risk Status:</span>
-                            {% if item.age > 30 %}
+                            {% if item.age > medium_days %}
                             <span class="badge bg-danger rounded-pill px-3">High Risk</span>
-                            {% elif item.age > 15 %}
+                            {% elif item.age > healthy_days %}
                             <span class="badge bg-warning text-dark rounded-pill px-3">Medium Risk</span>
                             {% else %}
                             <span class="badge bg-success rounded-pill px-3">Healthy</span>
@@ -120,6 +129,36 @@
                 <div class="text-center py-4 text-muted">No pending payments found.</div>
                 {% endfor %}
             </div>
+        </div>
+    </div>
+</div>
+
+<!-- Aging Risk Settings Modal -->
+<div class="modal fade" id="agingSettingsModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <form method="post" action="{{ url_for('payment_aging_settings') }}">
+                <div class="modal-header bg-primary text-white border-0">
+                    <h5 class="modal-title fw-bold"><i class="bi bi-sliders me-2"></i>Risk Threshold Settings</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Healthy up to (Days)</label>
+                        <input type="number" min="1" name="healthy_days" class="form-control" value="{{ healthy_days }}" required>
+                        <div class="form-text">Bills aged 0 to this many days are marked <strong class="text-success">Healthy</strong>.</div>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label fw-semibold">Medium Risk up to (Days)</label>
+                        <input type="number" min="2" name="medium_days" class="form-control" value="{{ medium_days }}" required>
+                        <div class="form-text">Bills above Healthy up to this many days are <strong class="text-warning">Medium Risk</strong>; older than this are <strong class="text-danger">High Risk</strong>.</div>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0 p-4">
+                    <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary px-4 fw-bold">Save</button>
+                </div>
+            </form>
         </div>
     </div>
 </div>

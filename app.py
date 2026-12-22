@@ -111,6 +111,12 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
             db.session.rollback()
 
         try:
+            db.session.execute(text("ALTER TABLE client ADD COLUMN followup_muted BOOLEAN DEFAULT 0 NOT NULL;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
             db.session.execute(text("ALTER TABLE client ADD COLUMN state VARCHAR(80);"))
             db.session.commit()
         except Exception:
@@ -315,6 +321,7 @@ class Client(db.Model):
     is_black = db.Column(db.Boolean, default=False, nullable=False, server_default='0')
     custom_order_cycle_days = db.Column(db.Integer, nullable=True)
     followup_snooze_until = db.Column(db.Date, nullable=True)
+    followup_muted = db.Column(db.Boolean, default=False, nullable=False, server_default="0")
     state = db.Column(db.String(80), nullable=True)
     state_code = db.Column(db.String(10), nullable=True)
     shipping_address = db.Column(db.Text, nullable=True)
@@ -1166,6 +1173,8 @@ def compute_party_trends():
     dormant_trends = []
 
     for client in clients:
+        if client.followup_muted:
+            continue
         sales = Sale.query.filter_by(client_name=client.name).order_by(Sale.date.asc()).all()
         if not sales:
             continue
@@ -3797,54 +3806,101 @@ def register_routes(app: Flask) -> None:
 
     @app.route("/reports/payment-aging")
     def payment_aging():
-        sales = Sale.query.all()
-        today = datetime.now().date()
-        
-        buckets = {
-            "0-15 Days": {"amount": 0, "count": 0},
-            "16-30 Days": {"amount": 0, "count": 0},
-            "31+ Days": {"amount": 0, "count": 0}
-        }
-        
-        detail_list = []
-        
+        from collections import defaultdict
+
+        sales = Sale.query.order_by(Sale.date.desc(), Sale.id.desc()).all()
+        clients_by_name = {c.name: c for c in Client.query.all()}
+        collections_by_name = defaultdict(float)
+        for col, cl in db.session.query(ClientCollection, Client).join(Client, ClientCollection.client_id == Client.id).all():
+            collections_by_name[cl.name] += (col.amount or 0.0)
+
+        sales_by_client = defaultdict(list)
         for s in sales:
-            balance = s.balance_due()
-            if balance > 0:
-                age = (today - s.date).days
-                if age <= 15:
-                    bucket = "0-15 Days"
-                elif age <= 30:
-                    bucket = "16-30 Days"
+            sales_by_client[s.client_name].append(s)
+
+        healthy_days = max(1, _to_int(_get_app_setting("aging_healthy_days", "15"), 15))
+        medium_days = max(healthy_days + 1, _to_int(_get_app_setting("aging_medium_days", "30"), 30))
+        b_healthy = f"0-{healthy_days} Days"
+        b_medium = f"{healthy_days + 1}-{medium_days} Days"
+        b_high = f"{medium_days + 1}+ Days"
+
+        today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        buckets = {
+            b_healthy: {"amount": 0.0, "count": 0, "level": "healthy"},
+            b_medium: {"amount": 0.0, "count": 0, "level": "medium"},
+            b_high: {"amount": 0.0, "count": 0, "level": "high"}
+        }
+        detail_list = []
+
+        for client_name, c_sales in sales_by_client.items():
+            cl = clients_by_name.get(client_name)
+            opening_bal = (cl.opening_balance or 0.0) if cl else 0.0
+            total_sales_amt = sum((s.total_amount() or 0.0) for s in c_sales)
+            total_sale_pmts = sum((s.total_received() or 0.0) for s in c_sales)
+            total_col = collections_by_name.get(client_name, 0.0)
+
+            remaining_due = round(opening_bal + total_sales_amt - total_sale_pmts - total_col, 2)
+            if remaining_due <= 0.01:
+                continue
+
+            # FIFO: oldest bills were settled first, so remaining due sits on the newest bills
+            for s in c_sales:
+                if remaining_due <= 0.01:
+                    break
+                bill_amt = round(s.total_amount() or 0.0, 2)
+                if bill_amt <= 0:
+                    continue
+                alloc = round(min(remaining_due, bill_amt), 2)
+                remaining_due = round(remaining_due - alloc, 2)
+
+                age = max(0, (today - s.date).days)
+                if age <= healthy_days:
+                    bucket = b_healthy
+                elif age <= medium_days:
+                    bucket = b_medium
                 else:
-                    bucket = "31+ Days"
-                
-                buckets[bucket]["amount"] += balance
+                    bucket = b_high
+
+                buckets[bucket]["amount"] += alloc
                 buckets[bucket]["count"] += 1
-                
                 detail_list.append({
                     "id": s.id,
                     "date": s.date,
-                    "client": s.client_name,
-                    "balance": balance,
+                    "client": client_name,
+                    "balance": alloc,
                     "age": age,
                     "bucket": bucket
                 })
-        
+
         # Sort details by age descending
         detail_list.sort(key=lambda x: x['age'], reverse=True)
-        
-        total_outstanding = sum(b["amount"] for b in buckets.values())
-        
-        # Add percentages
+        total_outstanding = round(sum(b["amount"] for b in buckets.values()), 2)
+
         for b in buckets:
             amt = buckets[b]["amount"]
             buckets[b]["pct"] = (amt / total_outstanding * 100) if total_outstanding > 0 else 0
 
-        return render_template("payment_aging_report.html", 
-                               buckets=buckets, 
+        return render_template("payment_aging_report.html",
+                               buckets=buckets,
                                details=detail_list,
-                               total_outstanding=total_outstanding)
+                               total_outstanding=total_outstanding,
+                               healthy_days=healthy_days,
+                               medium_days=medium_days)
+
+    @app.route("/reports/payment-aging/settings", methods=["POST"])
+    def payment_aging_settings():
+        h_days = _to_int(request.form.get("healthy_days"), 15)
+        m_days = _to_int(request.form.get("medium_days"), 30)
+        if h_days < 1:
+            flash("Healthy days must be at least 1.", "danger")
+        elif m_days <= h_days:
+            flash("Medium Risk days must be greater than Healthy days.", "danger")
+        else:
+            _set_app_setting("aging_healthy_days", str(h_days))
+            _set_app_setting("aging_medium_days", str(m_days))
+            db.session.commit()
+            flash(f"Updated aging thresholds: Healthy 0–{h_days}d, Medium {h_days + 1}–{m_days}d, High {m_days + 1}+d.", "success")
+        return redirect(url_for("payment_aging"))
 
     @app.route("/reports/expense-analysis")
     def expense_analysis():
@@ -6485,16 +6541,31 @@ def register_cli(app: Flask) -> None:
     def party_trends():
         active_trends, dormant_trends = compute_party_trends()
         due_count = sum(1 for t in active_trends if t["status"] in ("Overdue", "Due Soon") and not t["is_snoozed"])
+        muted_clients = Client.query.filter_by(is_active=True, is_client=True, followup_muted=True).order_by(Client.name.asc()).all()
         tg_token = _get_app_setting("telegram_bot_token", "")
         tg_chat_id = _get_app_setting("telegram_chat_id", "")
         return render_template(
             "party_trends.html",
             trends=active_trends,
             dormant_trends=dormant_trends,
+            muted_clients=muted_clients,
             due_count=due_count,
             tg_token=tg_token,
             tg_chat_id=tg_chat_id,
         )
+
+    @app.route("/reports/party-trends/client/<int:client_id>/mute", methods=["POST"])
+    def party_trends_mute(client_id):
+        client = Client.query.get_or_404(client_id)
+        mute_flag = (request.form.get("mute") or "1").strip() == "1"
+        client.followup_muted = mute_flag
+        if mute_flag:
+            client.followup_snooze_until = None
+            flash(f"Muted {client.name} permanently from follow-ups and Telegram alerts.", "info")
+        else:
+            flash(f"Unmuted {client.name} — back in follow-up tracking.", "success")
+        db.session.commit()
+        return redirect(url_for("party_trends"))
 
     @app.route("/reports/party-trends/client/<int:client_id>/cycle", methods=["POST"])
     def party_trends_set_cycle(client_id):
