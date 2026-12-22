@@ -3836,7 +3836,13 @@ def register_routes(app: Flask) -> None:
             cl = clients_by_name.get(client_name)
             opening_bal = (cl.opening_balance or 0.0) if cl else 0.0
             total_sales_amt = sum((s.total_amount() or 0.0) for s in c_sales)
-            total_sale_pmts = sum((s.total_received() or 0.0) for s in c_sales)
+            # Only count standalone SalePayments; bulk ones (with collection_id) are already in total_col
+            total_sale_pmts = sum(
+                (p.amount or 0.0)
+                for s in c_sales
+                for p in s.payments
+                if not p.collection_id
+            )
             total_col = collections_by_name.get(client_name, 0.0)
 
             remaining_due = round(opening_bal + total_sales_amt - total_sale_pmts - total_col, 2)
