@@ -3849,14 +3849,14 @@ def register_routes(app: Flask) -> None:
             if remaining_due <= 0.01:
                 continue
 
-            # FIFO: oldest bills were settled first, so remaining due sits on the newest bills
+            # Only include bills that are not already marked Paid, capped by client's true remaining_due
             for s in c_sales:
                 if remaining_due <= 0.01:
                     break
-                bill_amt = round(s.total_amount() or 0.0, 2)
-                if bill_amt <= 0:
+                bill_due = round(s.balance_due() or 0.0, 2)
+                if bill_due <= 0.01:
                     continue
-                alloc = round(min(remaining_due, bill_amt), 2)
+                alloc = round(min(remaining_due, bill_due), 2)
                 remaining_due = round(remaining_due - alloc, 2)
 
                 age = max(0, (today - s.date).days)
