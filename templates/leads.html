@@ -2,178 +2,252 @@
 {% block title %}Leads{% endblock %}
 
 {% block content %}
-
 <style>
-  /* ─── Status badge colours ─── */
-  .badge-status { font-size: 0.72rem; font-weight: 600; padding: 3px 8px; border-radius: 12px; white-space: nowrap; }
-  .status-new            { background:#dbeafe; color:#1d4ed8; }
-  .status-contacted      { background:#fef9c3; color:#854d0e; }
-  .status-interested     { background:#dcfce7; color:#15803d; }
-  .status-not-interested { background:#fee2e2; color:#b91c1c; }
-  .status-converted      { background:#d1fae5; color:#065f46; }
-  .status-default        { background:#f3f4f6; color:#374151; }
+  .status-pill {
+    border: 1px solid #dee2e6;
+    background: #fff;
+    color: #495057;
+    border-radius: 999px;
+    padding: 0.35rem 0.85rem;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .status-pill:hover { background: #f8f9fa; border-color: #adb5bd; }
+  .status-pill.active { background: #0d6efd; color: #fff; border-color: #0d6efd; }
+  .status-pill .pill-cnt {
+    font-size: 0.72rem;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.08);
+  }
+  .status-pill.active .pill-cnt { background: rgba(255, 255, 255, 0.25); color: #fff; }
 
-  /* ─── Lead card ─── */
   .lead-card {
     border-radius: 12px;
     border: 1px solid #e9ecef;
+    border-left-width: 4px;
+    background: #fff;
     transition: transform 0.15s ease, box-shadow 0.15s ease;
     height: 100%;
+    display: flex;
+    flex-direction: column;
   }
-  .lead-card:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(0,0,0,.09) !important; }
+  .lead-card:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0,0,0,.08) !important; }
+  .lead-card.st-visit     { border-left-color: #0d6efd; }
+  .lead-card.st-discuss   { border-left-color: #f59e0b; }
+  .lead-card.st-closed    { border-left-color: #198754; }
+  .lead-card.st-rejected  { border-left-color: #dc3545; }
+  .lead-card.st-default   { border-left-color: #6c757d; }
+
   .lead-avatar {
-    width: 40px; height: 40px; border-radius: 50%;
+    width: 38px; height: 38px; border-radius: 10px;
     background: linear-gradient(135deg, #0ea5e9, #6366f1);
-    color: #fff; font-weight: 700; font-size: 1rem;
+    color: #fff; font-weight: 700; font-size: 0.95rem;
     display: flex; align-items: center; justify-content: center; flex-shrink: 0;
   }
-  .lead-meta { font-size: 0.8rem; color: #6c757d; }
-  .action-btn { font-size: 0.78rem; padding: 4px 10px; border-radius: 6px; font-weight: 500; }
-  /* prevent cards from overflowing their grid column */
-  .lead-col { min-width: 0; overflow: hidden; }
-  #leads-grid { overflow: hidden; }
-
-  /* ─── Add-lead sidebar card ─── */
-  .add-card { border-radius: 12px; border: 1px solid #e9ecef; position: sticky; top: 70px; }
-
-  /* ─── Filter bar ─── */
-  #filter-bar select { font-size: 0.85rem; }
-
-  /* ─── Empty state ─── */
-  .empty-state { padding: 60px 0; }
-
-  /* ─── Grid placeholder shimmer ─── */
-  .loading-text { color: #6c757d; font-size: 0.9rem; }
+  .lead-comments {
+    font-size: 0.82rem;
+    color: #495057;
+    background: #f8f9fa;
+    border-radius: 8px;
+    padding: 0.45rem 0.65rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .status-select-inline {
+    font-size: 0.78rem;
+    padding: 0.2rem 1.75rem 0.2rem 0.5rem;
+    font-weight: 600;
+    border-radius: 8px;
+  }
 </style>
 
 <!-- Page Header -->
-<div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <div>
-    <h4 class="mb-0 fw-bold">Leads</h4>
+    <h4 class="mb-0 fw-bold"><i class="bi bi-funnel-fill text-primary me-2"></i>Leads</h4>
     <small class="text-muted" id="leads-count">Loading…</small>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a href="{{ url_for('locations_page') }}" class="btn btn-sm btn-outline-secondary">
+      <i class="bi bi-geo-alt me-1"></i>Locations
+    </a>
+    <button type="button" class="btn btn-sm btn-primary px-3 fw-semibold" data-bs-toggle="modal" data-bs-target="#addLeadModal">
+      <i class="bi bi-plus-lg me-1"></i>Add Lead
+    </button>
   </div>
 </div>
 
-<div class="row g-4">
+<!-- Status Filter Pills -->
+<div class="d-flex flex-wrap gap-2 mb-3" id="status-pills">
+  <!-- populated by JS -->
+</div>
 
-  <!-- ─── Add Lead sidebar ─── -->
-  <div class="col-12 col-lg-3">
-    <div class="card shadow-sm add-card p-3">
-      <h6 class="fw-bold mb-3"><i class="bi bi-person-plus me-1 text-primary"></i>Add Lead</h6>
-      <form id="add-lead-form">
-        <div class="mb-2">
-          <input id="lead-name" name="name" class="form-control form-control-sm" placeholder="Lead name *" required>
-        </div>
-        <div class="mb-2">
-          <select id="lead-location" name="location_id" class="form-select form-select-sm">
-            <option value="">Select location</option>
-          </select>
-        </div>
-        <div class="mb-2">
-          <input id="lead-indiamart" name="indiamart_link" class="form-control form-control-sm" placeholder="IndiaMART link (optional)">
-        </div>
-        <div class="mb-2">
-          <select id="lead-deal-status" name="deal_status" class="form-select form-select-sm">
-            {% for s in deal_choices %}
-              <option value="{{ s }}">{{ s }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="mb-2">
-          <input id="lead-address" name="address" class="form-control form-control-sm" placeholder="Address (optional)">
-        </div>
-        <div class="mb-2">
-          <textarea id="lead-comments" name="comments" class="form-control form-control-sm" rows="2" placeholder="Comments"></textarea>
-        </div>
-        <button class="btn btn-primary btn-sm w-100" type="submit">
-          <i class="bi bi-plus-lg me-1"></i>Add Lead
-        </button>
-      </form>
+<!-- Filter & View Toolbar -->
+<div class="card border-0 shadow-sm rounded-3 p-2 mb-3">
+  <div class="d-flex flex-wrap gap-2 align-items-center">
+    <div class="input-group input-group-sm" style="max-width: 280px;">
+      <span class="input-group-text bg-white border-end-0"><i class="bi bi-search text-muted"></i></span>
+      <input type="text" id="lead-search" class="form-control border-start-0 ps-0" placeholder="Search name, address, notes…">
+    </div>
+
+    <select id="filter-location" class="form-select form-select-sm" style="max-width: 200px;">
+      <option value="">All locations</option>
+    </select>
+
+    <button id="clear-filters" class="btn btn-sm btn-outline-secondary">
+      <i class="bi bi-x-circle me-1"></i>Reset
+    </button>
+
+    <div class="ms-auto btn-group btn-group-sm" role="group" aria-label="View switch">
+      <button type="button" class="btn btn-outline-primary active" id="btn-view-table" title="List view">
+        <i class="bi bi-table"></i>
+      </button>
+      <button type="button" class="btn btn-outline-primary" id="btn-view-cards" title="Card view">
+        <i class="bi bi-grid-3x2-gap"></i>
+      </button>
     </div>
   </div>
+</div>
 
-  <!-- ─── Leads grid ─── -->
-  <div class="col-12 col-lg-9">
+<!-- Loading / Empty -->
+<div id="leads-loading" class="text-center text-muted py-5">
+  <div class="spinner-border spinner-border-sm text-primary me-2"></div> Loading leads…
+</div>
+<div id="leads-empty" class="text-center text-muted py-5 d-none">
+  <i class="bi bi-inbox fs-1 d-block mb-2"></i>No leads match your filters.
+</div>
 
-    <!-- Filter bar -->
-    <div class="d-flex flex-wrap gap-2 mb-3 align-items-center" id="filter-bar">
-      <select id="filter-location" class="form-select" style="max-width:200px;">
-        <option value="">All locations</option>
-      </select>
-      <select id="filter-deal-status" class="form-select" multiple size="1" style="max-width:220px;" title="Ctrl+click to multi-select">
-        <!-- populated by JS -->
-      </select>
-      <button id="clear-filters" class="btn btn-outline-secondary btn-sm">
-        <i class="bi bi-x-circle me-1"></i>Clear
-      </button>
-      <!-- live name search -->
-      <div class="ms-auto" style="max-width:220px;">
-        <div class="input-group input-group-sm shadow-sm">
-          <span class="input-group-text bg-white border-end-0"><i class="bi bi-search text-muted"></i></span>
-          <input type="text" id="lead-search" class="form-control border-start-0 ps-0" placeholder="Search name…">
+<!-- Cards View -->
+<div id="leads-grid" class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3 d-none"></div>
+
+<!-- Table View -->
+<div id="leads-table-wrap" class="card border-0 shadow-sm rounded-3 overflow-hidden d-none">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0" id="leads-table">
+      <thead class="table-light">
+        <tr>
+          <th class="ps-3">Created</th>
+          <th>Lead</th>
+          <th>Location</th>
+          <th>Status</th>
+          <th>Notes / Address</th>
+          <th class="text-end pe-3">Actions</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Add Lead Modal -->
+<div class="modal fade" id="addLeadModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form id="add-lead-form">
+        <div class="modal-header bg-primary text-white border-0">
+          <h5 class="modal-title fw-bold"><i class="bi bi-person-plus me-2"></i>Add New Lead</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
         </div>
-      </div>
+        <div class="modal-body p-4">
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Lead Name *</label>
+            <input id="lead-name" name="name" class="form-control" placeholder="Company or contact name" required>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold">Location</label>
+              <select id="lead-location" name="location_id" class="form-select">
+                <option value="">Select location</option>
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold">Deal Status</label>
+              <select id="lead-deal-status" name="deal_status" class="form-select">
+                {% for s in deal_choices %}
+                  <option value="{{ s }}">{{ s }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">IndiaMART Link</label>
+            <input id="lead-indiamart" name="indiamart_link" class="form-control" placeholder="https://… (optional)">
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold"><i class="bi bi-geo-alt-fill text-danger me-1"></i>Google Maps Link</label>
+            <input id="lead-gmaps" name="google_maps_link" class="form-control" placeholder="https://maps.google.com/… (optional)">
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Address</label>
+            <input id="lead-address" name="address" class="form-control" placeholder="Address (optional)">
+          </div>
+          <div class="mb-0">
+            <label class="form-label small fw-semibold">Comments</label>
+            <textarea id="lead-comments" name="comments" class="form-control" rows="2" placeholder="Notes, requirements, follow-up details…"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer border-0 pt-0 p-4">
+          <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary px-4 fw-bold">Add Lead</button>
+        </div>
+      </form>
     </div>
-
-    <!-- Cards container -->
-    <div id="leads-grid" class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3 align-items-stretch">
-      <div class="col-12 text-center loading-text py-5">
-        <div class="spinner-border spinner-border-sm text-primary me-2"></div> Loading leads…
-      </div>
-    </div>
-    <div id="leads-empty" class="text-center text-muted empty-state d-none">
-      <i class="bi bi-person-x fs-1 d-block mb-2"></i>No leads found.
-    </div>
-
-    <!-- Hidden legacy table body (keeps existing JS logic working) -->
-    <table id="leads-table" class="d-none"><tbody></tbody></table>
-    <div id="leads-cards" class="d-none"></div>
-    <span id="current-location-name" class="d-none"></span>
-
   </div>
 </div>
 
 <!-- Edit Lead Modal -->
-<div class="modal fade" id="editLeadModal" tabindex="-1" aria-labelledby="editLeadModalLabel" aria-hidden="true">
-  <div class="modal-dialog">
-    <div class="modal-content">
+<div class="modal fade" id="editLeadModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
       <form id="edit-lead-form">
-        <div class="modal-header">
-          <h5 class="modal-title" id="editLeadModalLabel">Edit Lead</h5>
-          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        <div class="modal-header bg-dark text-white border-0">
+          <h5 class="modal-title fw-bold"><i class="bi bi-pencil-square me-2"></i>Edit Lead</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
         </div>
-        <div class="modal-body">
+        <div class="modal-body p-4">
           <input type="hidden" id="edit-lead-id">
-          <div class="mb-2">
-            <label class="form-label fw-semibold">Name</label>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Name *</label>
             <input id="edit-lead-name" class="form-control" required>
           </div>
-          <div class="mb-2">
-            <label class="form-label fw-semibold">Location</label>
-            <select id="edit-lead-location" class="form-select">
-              <option value="">Select location</option>
-            </select>
+          <div class="row g-2 mb-3">
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold">Location</label>
+              <select id="edit-lead-location" class="form-select">
+                <option value="">Select location</option>
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold">Deal Status</label>
+              <select id="edit-lead-status" class="form-select"></select>
+            </div>
           </div>
-          <div class="mb-2">
-            <label class="form-label fw-semibold">IndiaMART Link</label>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">IndiaMART Link</label>
             <input id="edit-lead-indiamart" class="form-control" placeholder="https://…">
           </div>
-          <div class="mb-2">
-            <label class="form-label fw-semibold">Deal Status</label>
-            <select id="edit-lead-status" class="form-select"></select>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold"><i class="bi bi-geo-alt-fill text-danger me-1"></i>Google Maps Link</label>
+            <input id="edit-lead-gmaps" class="form-control" placeholder="https://maps.google.com/…">
           </div>
-          <div class="mb-2">
-            <label class="form-label fw-semibold">Address</label>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Address</label>
             <input id="edit-lead-address" class="form-control">
           </div>
-          <div class="mb-2">
-            <label class="form-label fw-semibold">Comments</label>
+          <div class="mb-0">
+            <label class="form-label small fw-semibold">Comments</label>
             <textarea id="edit-lead-comments" class="form-control" rows="2"></textarea>
           </div>
         </div>
-        <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save Changes</button>
+        <div class="modal-footer border-0 pt-0 p-4">
+          <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-dark px-4 fw-bold">Save Changes</button>
         </div>
       </form>
     </div>
@@ -181,8 +255,7 @@
 </div>
 
 <script>
-  const DEAL_CHOICES = JSON.parse('{{ deal_choices | tojson | safe }}');
+  const DEAL_CHOICES = {{ deal_choices | tojson | safe }};
 </script>
-<script src="{{ url_for('static', filename='/leads.js') }}"></script>
-
+<script src="{{ url_for('static', filename='leads.js') }}"></script>
 {% endblock %}

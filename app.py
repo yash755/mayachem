@@ -207,6 +207,12 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
             db.session.commit()
         except Exception:
             db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE lead ADD COLUMN google_maps_link VARCHAR(1024);"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
         
         # Seed ExpenseCategory if empty
         if ExpenseCategory.query.count() == 0:
@@ -814,6 +820,7 @@ class Lead(db.Model):
     deal_status = db.Column(db.String(64), nullable=True)
     comments = db.Column(db.Text, nullable=True)
     address = db.Column(db.String(1024), nullable=True)           # <-- NEW
+    google_maps_link = db.Column(db.String(1024), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     location = db.relationship("Location", backref=db.backref("leads", cascade="all, delete-orphan"))
@@ -828,6 +835,7 @@ class Lead(db.Model):
             "deal_status": self.deal_status,
             "comments": self.comments,
             "address": self.address,
+            "google_maps_link": self.google_maps_link,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 
@@ -5230,8 +5238,8 @@ def register_routes(app: Flask) -> None:
         location_id = request.args.get("location_id", type=int)
         deal_status_param = request.args.get("deal_status")  # comma-separated string if multiple selected
 
-        # Start query
-        query = Lead.query.order_by(Lead.created_at.desc())
+        # Start query (newest created first)
+        query = Lead.query.order_by(Lead.created_at.desc(), Lead.id.desc())
 
         # Optional: filter by location
         if location_id:
@@ -5244,13 +5252,7 @@ def register_routes(app: Flask) -> None:
             if statuses:
                 query = query.filter(Lead.deal_status.in_(statuses))
 
-        # Fetch rows
         rows = query.all()
-
-        # Optional debug print
-        print(json.dumps([r.to_dict() for r in rows], indent=2))
-
-        # Return JSON
         return jsonify([r.to_dict() for r in rows])
 
     @app.route("/api/leads", methods=["POST"])
@@ -5271,6 +5273,7 @@ def register_routes(app: Flask) -> None:
         deal_status = (data.get("deal_status") or "").strip() or None
         comments = (data.get("comments") or "").strip() or None
         address = (data.get("address") or "").strip() or None
+        google_maps_link = (data.get("google_maps_link") or "").strip() or None
 
         lead = Lead(
             name=name,
@@ -5278,7 +5281,8 @@ def register_routes(app: Flask) -> None:
             indiamart_link=indiamart_link,
             deal_status=deal_status,
             comments=comments,
-            address=address
+            address=address,
+            google_maps_link=google_maps_link
         )
         db.session.add(lead)
         try:
@@ -5311,6 +5315,8 @@ def register_routes(app: Flask) -> None:
             lead.comments = (data.get("comments") or "").strip() or None
         if "address" in data:
             lead.address = (data.get("address") or "").strip() or None
+        if "google_maps_link" in data:
+            lead.google_maps_link = (data.get("google_maps_link") or "").strip() or None
 
         try:
             commit_or_rollback()
