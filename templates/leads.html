@@ -26,6 +26,7 @@
     background: rgba(0, 0, 0, 0.08);
   }
   .status-pill.active .pill-cnt { background: rgba(255, 255, 255, 0.25); color: #fff; }
+  .loc-pill.active { background: #198754; color: #fff; border-color: #198754; }
 
   .lead-card {
     border-radius: 12px;
@@ -84,7 +85,12 @@
 </div>
 
 <!-- Status Filter Pills -->
-<div class="d-flex flex-wrap gap-2 mb-3" id="status-pills">
+<div class="d-flex flex-wrap gap-2 mb-2" id="status-pills">
+  <!-- populated by JS -->
+</div>
+
+<!-- Location Summary Pills -->
+<div class="d-flex flex-wrap gap-2 mb-3" id="location-pills">
   <!-- populated by JS -->
 </div>
 
@@ -104,13 +110,18 @@
       <i class="bi bi-x-circle me-1"></i>Reset
     </button>
 
-    <div class="ms-auto btn-group btn-group-sm" role="group" aria-label="View switch">
-      <button type="button" class="btn btn-outline-primary active" id="btn-view-table" title="List view">
-        <i class="bi bi-table"></i>
+    <div class="ms-auto d-flex align-items-center gap-2">
+      <button type="button" class="btn btn-sm btn-outline-success" id="btn-group-loc" title="Group leads by location">
+        <i class="bi bi-collection me-1"></i>Group by Location
       </button>
-      <button type="button" class="btn btn-outline-primary" id="btn-view-cards" title="Card view">
-        <i class="bi bi-grid-3x2-gap"></i>
-      </button>
+      <div class="btn-group btn-group-sm" role="group" aria-label="View switch">
+        <button type="button" class="btn btn-outline-primary active" id="btn-view-table" title="List view">
+          <i class="bi bi-table"></i>
+        </button>
+        <button type="button" class="btn btn-outline-primary" id="btn-view-cards" title="Card view">
+          <i class="bi bi-grid-3x2-gap"></i>
+        </button>
+      </div>
     </div>
   </div>
 </div>

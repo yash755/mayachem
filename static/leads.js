@@ -1,7 +1,9 @@
 // static/leads.js — Modern CRM Leads UI (sorted newest created first)
 document.addEventListener("DOMContentLoaded", function () {
   const statusPillsWrap = document.getElementById("status-pills");
+  const locationPillsWrap = document.getElementById("location-pills");
   const filterLocation = document.getElementById("filter-location");
+  const btnGroupLoc = document.getElementById("btn-group-loc");
   const searchInput = document.getElementById("lead-search");
   const clearBtn = document.getElementById("clear-filters");
   const countEl = document.getElementById("leads-count");
@@ -24,6 +26,7 @@ document.addEventListener("DOMContentLoaded", function () {
   let locations = [];
   let activeStatus = "ALL";
   let viewMode = localStorage.getItem("leads_view_mode") || "table";
+  let groupByLocation = localStorage.getItem("leads_group_loc") === "1";
 
   function escapeHtml(s) {
     if (s === null || s === undefined) return "";
@@ -61,6 +64,16 @@ document.addEventListener("DOMContentLoaded", function () {
 
   btnViewCards.addEventListener("click", () => setViewMode("cards"));
   btnViewTable.addEventListener("click", () => setViewMode("table"));
+  function syncGroupBtn() {
+    btnGroupLoc.classList.toggle("active", groupByLocation);
+  }
+  btnGroupLoc.addEventListener("click", () => {
+    groupByLocation = !groupByLocation;
+    localStorage.setItem("leads_group_loc", groupByLocation ? "1" : "0");
+    syncGroupBtn();
+    render();
+  });
+  syncGroupBtn();
   setViewMode(viewMode);
 
   // Populate edit status dropdown
@@ -100,17 +113,75 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   }
 
-  function getFilteredLeads(ignoreStatus = false) {
-    const locId = filterLocation.value;
+  function getFilteredLeads(ignoreStatus = false, ignoreLocation = false) {
+    const locId = ignoreLocation ? "" : filterLocation.value;
     const q = (searchInput.value || "").trim().toLowerCase();
     return allLeads.filter(l => {
-      if (locId && String(l.location_id || "") !== locId) return false;
+      if (locId === "__NONE__" && l.location_id) return false;
+      if (locId && locId !== "__NONE__" && String(l.location_id || "") !== locId) return false;
       if (!ignoreStatus && activeStatus !== "ALL" && (l.deal_status || "") !== activeStatus) return false;
       if (q) {
         const hay = `${l.name || ""} ${l.address || ""} ${l.comments || ""} ${l.location_name || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
+    });
+  }
+
+  function renderLocationPills() {
+    const base = getFilteredLeads(false, true);
+    const map = {};
+    let noLocCount = 0;
+    base.forEach(l => {
+      if (l.location_id) {
+        const key = String(l.location_id);
+        if (!map[key]) map[key] = { id: key, name: l.location_name || "Location", count: 0 };
+        map[key].count++;
+      } else {
+        noLocCount++;
+      }
+    });
+    const sorted = Object.values(map).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    const curLoc = filterLocation.value;
+
+    let html = `
+      <button type="button" class="status-pill loc-pill ${curLoc === "" ? "active" : ""}" data-loc="">
+        <i class="bi bi-geo-alt"></i><span>All Locations</span>
+        <span class="pill-cnt">${base.length}</span>
+      </button>
+    `;
+    sorted.forEach(loc => {
+      html += `
+        <button type="button" class="status-pill loc-pill ${curLoc === loc.id ? "active" : ""}" data-loc="${escapeHtml(loc.id)}">
+          <span>${escapeHtml(loc.name)}</span>
+          <span class="pill-cnt">${loc.count}</span>
+        </button>
+      `;
+    });
+    if (noLocCount > 0) {
+      html += `
+        <button type="button" class="status-pill loc-pill ${curLoc === "__NONE__" ? "active" : ""}" data-loc="__NONE__">
+          <span>No Location</span>
+          <span class="pill-cnt">${noLocCount}</span>
+        </button>
+      `;
+    }
+    locationPillsWrap.innerHTML = html;
+    locationPillsWrap.querySelectorAll(".loc-pill").forEach(btn => {
+      btn.addEventListener("click", () => {
+        filterLocation.value = btn.dataset.loc === "__NONE__" ? "" : btn.dataset.loc;
+        // Handle "__NONE__" via custom option if needed
+        if (btn.dataset.loc === "__NONE__") {
+          if (!filterLocation.querySelector('option[value="__NONE__"]')) {
+            const o = document.createElement("option");
+            o.value = "__NONE__";
+            o.textContent = "No Location";
+            filterLocation.appendChild(o);
+          }
+          filterLocation.value = "__NONE__";
+        }
+        render();
+      });
     });
   }
 
@@ -143,9 +214,87 @@ document.addEventListener("DOMContentLoaded", function () {
     return DEAL_CHOICES.map(s => `<option value="${escapeHtml(s)}" ${s === current ? "selected" : ""}>${escapeHtml(s)}</option>`).join("");
   }
 
+  function renderCardHtml(l) {
+    return `
+      <div class="col">
+        <div class="lead-card shadow-sm p-3 ${statusClass(l.deal_status)}">
+          <div class="d-flex align-items-start gap-2 mb-2">
+            <div class="lead-avatar">${escapeHtml(initials(l.name))}</div>
+            <div class="flex-grow-1 min-w-0">
+              <div class="fw-bold text-truncate" title="${escapeHtml(l.name)}">${escapeHtml(l.name)}</div>
+              <div class="small text-muted d-flex flex-wrap gap-2">
+                <span><i class="bi bi-calendar3 me-1"></i>${escapeHtml(formatDate(l.created_at))}</span>
+                ${l.location_name ? `<span><i class="bi bi-geo-alt me-1"></i>${escapeHtml(l.location_name)}</span>` : ""}
+              </div>
+            </div>
+          </div>
+
+          ${l.address ? `<div class="small text-muted mb-2"><i class="bi bi-house me-1"></i>${escapeHtml(l.address)}</div>` : ""}
+          ${l.comments ? `<div class="lead-comments mb-2">${escapeHtml(l.comments)}</div>` : ""}
+
+          <div class="mt-auto pt-2 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <select class="form-select form-select-sm status-select-inline w-auto" data-lead-id="${l.id}" onchange="quickStatusChange(this)">
+              ${statusOptionsHtml(l.deal_status)}
+            </select>
+            <div class="d-flex align-items-center gap-1">
+              ${l.google_maps_link ? `<a href="${escapeHtml(l.google_maps_link)}" target="_blank" class="btn btn-sm btn-outline-danger py-0 px-2" title="Open in Google Maps"><i class="bi bi-geo-alt-fill"></i></a>` : ""}
+              ${l.indiamart_link ? `<a href="${escapeHtml(l.indiamart_link)}" target="_blank" class="btn btn-sm btn-outline-info py-0 px-2" title="IndiaMART"><i class="bi bi-box-arrow-up-right"></i></a>` : ""}
+              <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="openEditLead(${l.id})" title="Edit"><i class="bi bi-pencil"></i></button>
+              <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="deleteLead(${l.id})" title="Delete"><i class="bi bi-trash"></i></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderRowHtml(l) {
+    return `
+      <tr>
+        <td class="ps-3 text-nowrap small text-muted">${escapeHtml(formatDate(l.created_at))}</td>
+        <td>
+          <div class="fw-bold">${escapeHtml(l.name)}</div>
+          <div class="d-flex flex-wrap gap-2">
+            ${l.google_maps_link ? `<a href="${escapeHtml(l.google_maps_link)}" target="_blank" class="small text-danger text-decoration-none"><i class="bi bi-geo-alt-fill me-1"></i>Maps</a>` : ""}
+            ${l.indiamart_link ? `<a href="${escapeHtml(l.indiamart_link)}" target="_blank" class="small text-decoration-none"><i class="bi bi-box-arrow-up-right me-1"></i>IndiaMART</a>` : ""}
+          </div>
+        </td>
+        <td class="small">${escapeHtml(l.location_name || "—")}</td>
+        <td>
+          <select class="form-select form-select-sm status-select-inline" style="min-width: 140px;" data-lead-id="${l.id}" onchange="quickStatusChange(this)">
+            ${statusOptionsHtml(l.deal_status)}
+          </select>
+        </td>
+        <td class="small text-muted" style="max-width: 280px;">
+          ${l.address ? `<div><i class="bi bi-house me-1"></i>${escapeHtml(l.address)}</div>` : ""}
+          ${l.comments ? `<div>${escapeHtml(l.comments)}</div>` : ""}
+        </td>
+        <td class="text-end pe-3 text-nowrap">
+          <button type="button" class="btn btn-sm btn-outline-secondary me-1" onclick="openEditLead(${l.id})" title="Edit"><i class="bi bi-pencil"></i></button>
+          <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteLead(${l.id})" title="Delete"><i class="bi bi-trash"></i></button>
+        </td>
+      </tr>
+    `;
+  }
+
+  function groupLeadsByLocation(list) {
+    const groups = {};
+    list.forEach(l => {
+      const name = l.location_name || "No Location";
+      if (!groups[name]) groups[name] = [];
+      groups[name].push(l);
+    });
+    return Object.entries(groups).sort((a, b) => {
+      if (a[0] === "No Location") return 1;
+      if (b[0] === "No Location") return -1;
+      return b[1].length - a[1].length || a[0].localeCompare(b[0]);
+    });
+  }
+
   function render() {
     loadingEl.classList.add("d-none");
     renderPills();
+    renderLocationPills();
     const list = getFilteredLeads(false);
     countEl.textContent = `${list.length} of ${allLeads.length} lead(s) · Sorted newest first`;
 
@@ -160,66 +309,36 @@ document.addEventListener("DOMContentLoaded", function () {
     if (viewMode === "cards") {
       tableWrapEl.classList.add("d-none");
       gridEl.classList.remove("d-none");
-      gridEl.innerHTML = list.map(l => `
-        <div class="col">
-          <div class="lead-card shadow-sm p-3 ${statusClass(l.deal_status)}">
-            <div class="d-flex align-items-start gap-2 mb-2">
-              <div class="lead-avatar">${escapeHtml(initials(l.name))}</div>
-              <div class="flex-grow-1 min-w-0">
-                <div class="fw-bold text-truncate" title="${escapeHtml(l.name)}">${escapeHtml(l.name)}</div>
-                <div class="small text-muted d-flex flex-wrap gap-2">
-                  <span><i class="bi bi-calendar3 me-1"></i>${escapeHtml(formatDate(l.created_at))}</span>
-                  ${l.location_name ? `<span><i class="bi bi-geo-alt me-1"></i>${escapeHtml(l.location_name)}</span>` : ""}
-                </div>
-              </div>
-            </div>
-
-            ${l.address ? `<div class="small text-muted mb-2"><i class="bi bi-house me-1"></i>${escapeHtml(l.address)}</div>` : ""}
-            ${l.comments ? `<div class="lead-comments mb-2">${escapeHtml(l.comments)}</div>` : ""}
-
-            <div class="mt-auto pt-2 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
-              <select class="form-select form-select-sm status-select-inline w-auto" data-lead-id="${l.id}" onchange="quickStatusChange(this)">
-                ${statusOptionsHtml(l.deal_status)}
-              </select>
-              <div class="d-flex align-items-center gap-1">
-                ${l.google_maps_link ? `<a href="${escapeHtml(l.google_maps_link)}" target="_blank" class="btn btn-sm btn-outline-danger py-0 px-2" title="Open in Google Maps"><i class="bi bi-geo-alt-fill"></i></a>` : ""}
-                ${l.indiamart_link ? `<a href="${escapeHtml(l.indiamart_link)}" target="_blank" class="btn btn-sm btn-outline-info py-0 px-2" title="IndiaMART"><i class="bi bi-box-arrow-up-right"></i></a>` : ""}
-                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="openEditLead(${l.id})" title="Edit"><i class="bi bi-pencil"></i></button>
-                <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="deleteLead(${l.id})" title="Delete"><i class="bi bi-trash"></i></button>
-              </div>
+      if (groupByLocation) {
+        gridEl.innerHTML = groupLeadsByLocation(list).map(([locName, items]) => `
+          <div class="col-12 mt-2">
+            <div class="d-flex align-items-center gap-2 pb-1 border-bottom">
+              <i class="bi bi-geo-alt-fill text-success"></i>
+              <span class="fw-bold">${escapeHtml(locName)}</span>
+              <span class="badge bg-success-subtle text-success border rounded-pill">${items.length} lead${items.length === 1 ? "" : "s"}</span>
             </div>
           </div>
-        </div>
-      `).join("");
+          ${items.map(renderCardHtml).join("")}
+        `).join("");
+      } else {
+        gridEl.innerHTML = list.map(renderCardHtml).join("");
+      }
     } else {
       gridEl.classList.add("d-none");
       tableWrapEl.classList.remove("d-none");
-      tableBodyEl.innerHTML = list.map(l => `
-        <tr>
-          <td class="ps-3 text-nowrap small text-muted">${escapeHtml(formatDate(l.created_at))}</td>
-          <td>
-            <div class="fw-bold">${escapeHtml(l.name)}</div>
-            <div class="d-flex flex-wrap gap-2">
-              ${l.google_maps_link ? `<a href="${escapeHtml(l.google_maps_link)}" target="_blank" class="small text-danger text-decoration-none"><i class="bi bi-geo-alt-fill me-1"></i>Maps</a>` : ""}
-              ${l.indiamart_link ? `<a href="${escapeHtml(l.indiamart_link)}" target="_blank" class="small text-decoration-none"><i class="bi bi-box-arrow-up-right me-1"></i>IndiaMART</a>` : ""}
-            </div>
-          </td>
-          <td class="small">${escapeHtml(l.location_name || "—")}</td>
-          <td>
-            <select class="form-select form-select-sm status-select-inline" style="min-width: 140px;" data-lead-id="${l.id}" onchange="quickStatusChange(this)">
-              ${statusOptionsHtml(l.deal_status)}
-            </select>
-          </td>
-          <td class="small text-muted" style="max-width: 280px;">
-            ${l.address ? `<div><i class="bi bi-house me-1"></i>${escapeHtml(l.address)}</div>` : ""}
-            ${l.comments ? `<div>${escapeHtml(l.comments)}</div>` : ""}
-          </td>
-          <td class="text-end pe-3 text-nowrap">
-            <button type="button" class="btn btn-sm btn-outline-secondary me-1" onclick="openEditLead(${l.id})" title="Edit"><i class="bi bi-pencil"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteLead(${l.id})" title="Delete"><i class="bi bi-trash"></i></button>
-          </td>
-        </tr>
-      `).join("");
+      if (groupByLocation) {
+        tableBodyEl.innerHTML = groupLeadsByLocation(list).map(([locName, items]) => `
+          <tr class="table-light">
+            <td colspan="6" class="ps-3 py-2 fw-bold">
+              <i class="bi bi-geo-alt-fill text-success me-1"></i>${escapeHtml(locName)}
+              <span class="badge bg-success-subtle text-success border rounded-pill ms-2">${items.length} lead${items.length === 1 ? "" : "s"}</span>
+            </td>
+          </tr>
+          ${items.map(renderRowHtml).join("")}
+        `).join("");
+      } else {
+        tableBodyEl.innerHTML = list.map(renderRowHtml).join("");
+      }
     }
   }
 
