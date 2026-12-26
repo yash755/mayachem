@@ -1321,6 +1321,41 @@ def create_mcp_blueprint(ctx: dict) -> Blueprint:
 
         return {"count": len(leads), "leads": [l.to_dict() for l in leads]}
 
+    def tool_add_lead(args):
+        name = (args.get("name") or "").strip()
+        if not name:
+            raise ValueError("Lead name is required.")
+
+        loc_name = (args.get("location") or "").strip()
+        location_id = None
+        if loc_name:
+            loc = Location.query.filter(func.lower(Location.name) == loc_name.lower()).first()
+            if not loc:
+                loc = Location(name=loc_name)
+                db.session.add(loc)
+                db.session.flush()
+            location_id = loc.id
+
+        valid_statuses = ["Need To Visit", "In Discussion", "Deal Closed", "Deal Rejected"]
+        raw_status = (args.get("deal_status") or "").strip()
+        deal_status = "Need To Visit"
+        if raw_status:
+            matched = next((s for s in valid_statuses if s.lower() == raw_status.lower()), None)
+            deal_status = matched or raw_status
+
+        lead = Lead(
+            name=name,
+            location_id=location_id,
+            deal_status=deal_status,
+            address=(args.get("address") or "").strip() or None,
+            google_maps_link=(args.get("google_maps_link") or "").strip() or None,
+            indiamart_link=(args.get("indiamart_link") or "").strip() or None,
+            comments=(args.get("comments") or "").strip() or None,
+        )
+        db.session.add(lead)
+        db.session.commit()
+        return {"status": "created", "lead": lead.to_dict()}
+
     def tool_get_price_history(args):
         p = _find_product(args.get("product_id"), args.get("product_name"))
         client_name = (args.get("client_name") or "").strip()
@@ -1647,6 +1682,29 @@ def create_mcp_blueprint(ctx: dict) -> Blueprint:
             tool_list_leads,
         ),
         (
+            "add_lead",
+            "Create a new sales lead in the leads pipeline (auto-creates location if new).",
+            {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Lead or company name (required)."},
+                    "location": {"type": "string", "description": "Optional location/city name (matches existing or creates new)."},
+                    "deal_status": {
+                        "type": "string",
+                        "enum": ["Need To Visit", "In Discussion", "Deal Closed", "Deal Rejected"],
+                        "description": "Deal status (defaults to 'Need To Visit').",
+                    },
+                    "address": {"type": "string", "description": "Optional street address."},
+                    "google_maps_link": {"type": "string", "description": "Optional Google Maps URL."},
+                    "indiamart_link": {"type": "string", "description": "Optional IndiaMART profile URL."},
+                    "comments": {"type": "string", "description": "Optional notes or follow-up details."},
+                },
+                "required": ["name"],
+                "additionalProperties": False,
+            },
+            tool_add_lead,
+        ),
+        (
             "get_price_history",
             "Get recent selling and purchase price history for a product.",
             {
@@ -1700,7 +1758,7 @@ def create_mcp_blueprint(ctx: dict) -> Blueprint:
                     "name": "mayachem-mcp",
                     "version": "1.0.0",
                 },
-                "instructions": "Read-only MCP server for MayaChem (HCL Sales Ledger). Use these tools to query sales, purchases, parties, ledgers, inventory, expenses, cash ledger, credit cards, employees, loans, and leads.",
+                "instructions": "MCP server for MayaChem (HCL Sales Ledger). Use these tools to query sales, purchases, parties, ledgers, inventory, expenses, cash ledger, credit cards, employees, loans, and leads, or add new leads with add_lead.",
             })
 
         if method == "ping":
