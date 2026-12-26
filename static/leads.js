@@ -230,7 +230,7 @@ document.addEventListener("DOMContentLoaded", function () {
           </div>
 
           ${l.address ? `<div class="small text-muted mb-2"><i class="bi bi-house me-1"></i>${escapeHtml(l.address)}</div>` : ""}
-          ${l.comments ? `<div class="lead-comments mb-2">${escapeHtml(l.comments)}</div>` : ""}
+          ${l.comments ? `<div class="lead-comments ${(l.deal_status || "").toLowerCase().includes("reject") ? "rejected" : ""} mb-2">${(l.deal_status || "").toLowerCase().includes("reject") ? '<i class="bi bi-exclamation-circle me-1"></i>' : ""}${escapeHtml(l.comments)}</div>` : ""}
 
           <div class="mt-auto pt-2 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
             <select class="form-select form-select-sm status-select-inline w-auto" data-lead-id="${l.id}" onchange="quickStatusChange(this)">
@@ -267,7 +267,7 @@ document.addEventListener("DOMContentLoaded", function () {
         </td>
         <td class="small text-muted" style="max-width: 280px;">
           ${l.address ? `<div><i class="bi bi-house me-1"></i>${escapeHtml(l.address)}</div>` : ""}
-          ${l.comments ? `<div>${escapeHtml(l.comments)}</div>` : ""}
+          ${l.comments ? `<div class="${(l.deal_status || "").toLowerCase().includes("reject") ? "lead-comments rejected mt-1" : ""}">${(l.deal_status || "").toLowerCase().includes("reject") ? '<i class="bi bi-exclamation-circle me-1"></i>' : ""}${escapeHtml(l.comments)}</div>` : ""}
         </td>
         <td class="text-end pe-3 text-nowrap">
           <button type="button" class="btn btn-sm btn-outline-secondary me-1" onclick="openEditLead(${l.id})" title="Edit"><i class="bi bi-pencil"></i></button>
@@ -342,10 +342,60 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   }
 
-  // Inline 1-click status update
+  // Inline 1-click status update (prompts for reason when marking Deal Rejected)
+  let pendingRejectSelect = null;
+  let pendingRejectPrevStatus = null;
+  const rejectModalEl = document.getElementById("rejectLeadModal");
+  const rejectForm = document.getElementById("reject-lead-form");
+
+  if (rejectModalEl) {
+    rejectModalEl.addEventListener("hidden.bs.modal", () => {
+      if (pendingRejectSelect) {
+        pendingRejectSelect.value = pendingRejectPrevStatus || DEAL_CHOICES[0];
+        pendingRejectSelect = null;
+        pendingRejectPrevStatus = null;
+      }
+    });
+  }
+
+  if (rejectForm) {
+    rejectForm.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      const id = document.getElementById("reject-lead-id").value;
+      const comments = document.getElementById("reject-lead-comments").value.trim();
+      const resp = await fetch(`/api/leads/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ deal_status: "Deal Rejected", comments }),
+      });
+      if (resp.ok) {
+        const updated = await resp.json();
+        const idx = allLeads.findIndex(x => String(x.id) === String(id));
+        if (idx !== -1) allLeads[idx] = updated;
+        pendingRejectSelect = null;
+        pendingRejectPrevStatus = null;
+        bootstrap.Modal.getOrCreateInstance(rejectModalEl).hide();
+        render();
+      } else {
+        alert("Failed to update lead.");
+      }
+    });
+  }
+
   window.quickStatusChange = async function (sel) {
     const id = sel.dataset.leadId;
     const newStatus = sel.value;
+    const existing = allLeads.find(x => String(x.id) === String(id));
+    if (newStatus === "Deal Rejected" && rejectModalEl) {
+      pendingRejectSelect = sel;
+      pendingRejectPrevStatus = existing ? existing.deal_status : DEAL_CHOICES[0];
+      document.getElementById("reject-lead-id").value = id;
+      document.getElementById("reject-lead-name").textContent = existing ? existing.name : "";
+      document.getElementById("reject-lead-comments").value = (existing && existing.comments) ? existing.comments : "";
+      bootstrap.Modal.getOrCreateInstance(rejectModalEl).show();
+      return;
+    }
     sel.disabled = true;
     try {
       const resp = await fetch(`/api/leads/${id}`, {

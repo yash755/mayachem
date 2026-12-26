@@ -60,6 +60,11 @@
     white-space: pre-wrap;
     word-break: break-word;
   }
+  .lead-comments.rejected {
+    background: #fff5f5;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+  }
   .status-select-inline {
     font-size: 0.78rem;
     padding: 0.2rem 1.75rem 0.2rem 0.5rem;
@@ -259,6 +264,30 @@
         <div class="modal-footer border-0 pt-0 p-4">
           <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Cancel</button>
           <button type="submit" class="btn btn-dark px-4 fw-bold">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Reject Reason Modal -->
+<div class="modal fade" id="rejectLeadModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form id="reject-lead-form">
+        <div class="modal-header bg-danger text-white border-0">
+          <h5 class="modal-title fw-bold"><i class="bi bi-x-circle me-2"></i>Mark Deal Rejected</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body p-4">
+          <input type="hidden" id="reject-lead-id">
+          <p class="small text-muted mb-2">Lead: <strong id="reject-lead-name"></strong></p>
+          <label class="form-label small fw-semibold">Rejection Reason / Comments *</label>
+          <textarea id="reject-lead-comments" class="form-control" rows="3" placeholder="Why was this deal rejected? (e.g. Price too high, already has supplier…)" required></textarea>
+        </div>
+        <div class="modal-footer border-0 pt-0 p-4">
+          <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-danger px-4 fw-bold">Save as Rejected</button>
         </div>
       </form>
     </div>
