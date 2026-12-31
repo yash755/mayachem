@@ -3202,9 +3202,44 @@ def register_routes(app: Flask) -> None:
                 sale.misc_amount = round(misc_amount, 2)
                 sale.grand_total = round(grand_total, 2)
 
+                created_memo = None
+                if request.form.get("create_cash_memo") == "on":
+                    created_memo = CashMemo(
+                        memo_no=None,
+                        memo_date=sale.date,
+                        customer_name=sale.client_name,
+                        company_name="MAYA CHEMICALS",
+                        mobile="8506807392",
+                    )
+                    db.session.add(created_memo)
+                    db.session.flush()
+                    memo_grand = 0.0
+                    for sit in sale.items:
+                        if sit.product:
+                            part_name = sit.product.name
+                        elif sit.bottle_type:
+                            part_name = sit.bottle_type.label
+                        else:
+                            part_name = "Item"
+                        q_v = float(sit.quantity_kg or 0.0)
+                        r_v = float(sit.selling_rate_per_kg or 0.0)
+                        amt_v = round(q_v * r_v, 2)
+                        memo_grand += amt_v
+                        db.session.add(CashMemoItem(
+                            memo_id=created_memo.id,
+                            particulars=part_name,
+                            quantity=q_v,
+                            rate=r_v,
+                            amount=amt_v,
+                        ))
+                    created_memo.grand_total = round(memo_grand, 2)
+
                 # -----------------------------
                 commit_or_rollback()
-                flash("Saved successfully", "success")
+                if created_memo:
+                    flash(f"Sale saved and Cash Memo #{created_memo.id} created!", "success")
+                else:
+                    flash("Saved successfully", "success")
                 return redirect(url_for("sales_list"))
 
             except Exception as exc:
