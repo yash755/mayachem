@@ -1742,6 +1742,21 @@ def register_routes(app: Flask) -> None:
             .all()
         )
 
+        water_rows = (
+            db.session.query(
+                func.strftime('%Y-%m', Sale.date).label('ym'),
+                func.sum(SaleItem.quantity_kg * SaleItem.selling_rate_per_kg).label('profit'),
+                func.sum(SaleItem.quantity_kg).label('qty'),
+            )
+            .join(Sale, SaleItem.sale_id == Sale.id)
+            .join(Product, SaleItem.product_id == Product.id)
+            .filter(func.lower(Product.name).contains('water'))
+            .group_by(func.strftime('%Y-%m', Sale.date))
+            .all()
+        )
+        water_profit_monthly = {r.ym: round(float(r.profit or 0), 2) for r in water_rows}
+        water_qty_monthly = {r.ym: round(float(r.qty or 0), 2) for r in water_rows}
+
         monthly = []
 
         for m in monthly_raw:
@@ -1752,6 +1767,8 @@ def register_routes(app: Flask) -> None:
             freight = float(m["freight"] or 0)
             expense = float(given_expense_monthly.get(ym, 0) or 0)
             not_yet_given = float(not_given_expense_monthly.get(ym, 0) or 0)
+            water_profit = water_profit_monthly.get(ym, 0.0)
+            water_qty = water_qty_monthly.get(ym, 0.0)
 
             gross_pl = sp - (cp + freight)
             net_pl = gross_pl - (expense + not_yet_given)
@@ -1764,6 +1781,8 @@ def register_routes(app: Flask) -> None:
                 "freight": freight,
                 "gross_pl": round(gross_pl, 2),
                 "profit_per_kg": round(gross_pl / qty, 2) if qty > 0 else 0.0,
+                "water_profit": water_profit,
+                "water_qty": water_qty,
                 "expense": round(expense, 2),
                 "not_yet_given": round(not_yet_given, 2),
                 "pl": round(net_pl, 2)
@@ -1829,6 +1848,8 @@ def register_routes(app: Flask) -> None:
             "expense": current_given_exp,
             "not_yet_given": current_not_given_exp,
             "pl": current_net_pl,
+            "water_profit": water_profit_monthly.get(current_ym, 0.0),
+            "water_qty": water_qty_monthly.get(current_ym, 0.0),
             "profit_per_kg": round(current_gross_pl / current["qty_kg"], 2) if (current["qty_kg"] or 0) > 0 else 0.0,
             "avg_profit_per_kg": avg_profit_per_kg,
             "effective_rate": effective_rate,
@@ -5209,6 +5230,20 @@ def register_routes(app: Flask) -> None:
             .all()
         )
 
+        water_rows = (
+            db.session.query(
+                func.strftime('%Y-%m', Sale.date).label('ym'),
+                func.sum(SaleItem.quantity_kg * SaleItem.selling_rate_per_kg).label('profit'),
+                func.sum(SaleItem.quantity_kg).label('qty'),
+            )
+            .join(Sale, SaleItem.sale_id == Sale.id)
+            .join(Product, SaleItem.product_id == Product.id)
+            .filter(func.lower(Product.name).contains('water'))
+            .group_by(func.strftime('%Y-%m', Sale.date))
+            .all()
+        )
+        water_profit_monthly = {r.ym: round(float(r.profit or 0), 2) for r in water_rows}
+
         monthly = []
         for m in monthly_raw:
             ym = m["ym"]
@@ -5218,6 +5253,7 @@ def register_routes(app: Flask) -> None:
             freight = float(m["freight"] or 0)
             expense = float(given_expense_monthly.get(ym, 0) or 0)
             not_yet_given = float(not_given_expense_monthly.get(ym, 0) or 0)
+            water_profit = water_profit_monthly.get(ym, 0.0)
 
             gross_pl = sp - (cp + freight)
             net_pl = gross_pl - (expense + not_yet_given)
@@ -5230,6 +5266,7 @@ def register_routes(app: Flask) -> None:
                 "freight": freight,
                 "gross_pl": round(gross_pl, 2),
                 "profit_per_kg": round(gross_pl / qty, 2) if qty > 0 else 0.0,
+                "water_profit": water_profit,
                 "expense": round(expense, 2),
                 "not_yet_given": round(not_yet_given, 2),
                 "pl": round(net_pl, 2)
@@ -5251,6 +5288,7 @@ def register_routes(app: Flask) -> None:
             "freight": round(total_freight, 2),
             "gross_pl": round(total_gross_pl, 2),
             "profit_per_kg": round(total_gross_pl / total_qty, 2) if total_qty > 0 else 0.0,
+            "water_profit": round(sum(m["water_profit"] for m in monthly), 2),
             "expense": round(total_expense, 2),
             "not_yet_given": round(total_not_yet_given, 2),
             "pl": round(total_pl, 2)

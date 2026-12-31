@@ -361,6 +361,12 @@
         </small>
       </div>
 
+      <div class="col-6 col-md-2">
+        <small class="text-muted"><i class="bi bi-droplet-fill text-info me-1"></i>Water Profit</small>
+        <h5 class="mb-0 text-info">₹ {{ current_data.water_profit }}</h5>
+        <small class="text-muted" style="font-size: 0.72rem;">{{ current_data.water_qty }} kg</small>
+      </div>
+
     </div>
   </div>
 </div>
@@ -480,6 +486,7 @@ document.addEventListener('DOMContentLoaded', function() {
                data-bs-title="Sales - (Cost + Freight)"></i>
           </th>
           <th>Profit/kg</th>
+          <th>Water Profit</th>
           <th>Expense (Given)</th>
           <th>Not Yet Given</th>
           <th>
@@ -505,6 +512,7 @@ document.addEventListener('DOMContentLoaded', function() {
           <td class="fw-semibold {% if m.profit_per_kg >= 0 %}text-success{% else %}text-danger{% endif %}">
             ₹ {{ "%.2f"|format(m.profit_per_kg) }}
           </td>
+          <td class="fw-semibold text-info">₹ {{ m.water_profit }}</td>
           <td class="text-danger">₹ {{ m.expense }}</td>
           <td style="color: #fd7e14;">₹ {{ m.not_yet_given }}</td>
 
@@ -555,6 +563,12 @@ document.addEventListener('DOMContentLoaded', function() {
             <span class="text-muted d-block" style="font-size:0.72rem;">Not Yet Given</span>
             <span class="fw-semibold" style="color: #fd7e14;">₹ {{ m.not_yet_given }}</span>
           </div>
+          {% if m.water_profit > 0 %}
+          <div class="col-12">
+            <span class="text-muted" style="font-size:0.72rem;"><i class="bi bi-droplet-fill text-info me-1"></i>Water Profit:</span>
+            <strong class="text-info ms-1">₹ {{ m.water_profit }}</strong>
+          </div>
+          {% endif %}
         </div>
       </div>
     </div>

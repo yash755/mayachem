@@ -119,6 +119,7 @@
               data-bs-title="Sales - (Cost + Freight)"></i>
           </th>
           <th class="text-end">Profit/kg</th>
+          <th class="text-end">Water Profit</th>
           <th class="text-end">Expense (Given)</th>
           <th class="text-end">Not Yet Given</th>
           <th class="text-end">
@@ -142,6 +143,7 @@
           <td class="text-end fw-semibold {% if m.profit_per_kg >= 0 %}text-success{% else %}text-danger{% endif %}">
             ₹ {{ "%.2f"|format(m.profit_per_kg) }}
           </td>
+          <td class="text-end fw-semibold text-info">₹ {{ m.water_profit }}</td>
           <td class="text-end text-danger">₹ {{ m.expense }}</td>
           <td class="text-end" style="color: #fd7e14;">₹ {{ m.not_yet_given }}</td>
           <td class="text-end fw-bold {% if m.pl >=0 %}text-success{% else %}text-danger{% endif %}">
@@ -150,7 +152,7 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="10" class="text-center py-4 text-muted">No monthly performance data found.</td>
+          <td colspan="11" class="text-center py-4 text-muted">No monthly performance data found.</td>
         </tr>
         {% endfor %}
         {% if monthly %}
@@ -166,6 +168,7 @@
           <td class="text-end {% if totals.profit_per_kg >= 0 %}text-success{% else %}text-danger{% endif %}">
             ₹ {{ "%.2f"|format(totals.profit_per_kg) }}
           </td>
+          <td class="text-end text-info">₹ {{ "%.2f"|format(totals.water_profit) }}</td>
           <td class="text-end text-danger">₹ {{ "%.2f"|format(totals.expense) }}</td>
           <td class="text-end" style="color: #fd7e14;">₹ {{ "%.2f"|format(totals.not_yet_given) }}</td>
           <td class="text-end {% if totals.pl >=0 %}text-success{% else %}text-danger{% endif %}">
