@@ -5324,6 +5324,62 @@ def register_routes(app: Flask) -> None:
             net_position=net_position
         )
 
+    @app.route("/reports/water-sales")
+    def water_sales_report():
+        selected_month = (request.args.get("month") or "").strip()
+
+        base_q = (
+            db.session.query(SaleItem, Sale, Product, Client)
+            .join(Sale, SaleItem.sale_id == Sale.id)
+            .join(Product, SaleItem.product_id == Product.id)
+            .outerjoin(Client, Sale.client_id == Client.id)
+            .filter(func.lower(Product.name).contains("water"))
+        )
+
+        months_rows = (
+            db.session.query(func.strftime("%Y-%m", Sale.date).label("ym"))
+            .join(SaleItem, SaleItem.sale_id == Sale.id)
+            .join(Product, SaleItem.product_id == Product.id)
+            .filter(func.lower(Product.name).contains("water"))
+            .group_by("ym")
+            .order_by(func.strftime("%Y-%m", Sale.date).desc())
+            .all()
+        )
+        available_months = [r.ym for r in months_rows if r.ym]
+
+        if selected_month:
+            base_q = base_q.filter(func.strftime("%Y-%m", Sale.date) == selected_month)
+
+        rows_raw = base_q.order_by(Sale.date.desc(), Sale.id.desc(), SaleItem.id.desc()).all()
+
+        items = []
+        total_qty = 0.0
+        total_profit = 0.0
+        for si, sale, prod, client in rows_raw:
+            qty = float(si.qty_kg or 0)
+            profit = float(si.selling_total or 0)
+            rate = float(si.selling_rate or 0)
+            total_qty += qty
+            total_profit += profit
+            items.append({
+                "sale_id": sale.id,
+                "date": sale.date,
+                "client_name": client.name if client else "Unknown",
+                "product_name": prod.name,
+                "qty_kg": round(qty, 2),
+                "rate": round(rate, 2),
+                "profit": round(profit, 2),
+            })
+
+        return render_template(
+            "water_sales_report.html",
+            items=items,
+            selected_month=selected_month,
+            available_months=available_months,
+            total_qty=round(total_qty, 2),
+            total_profit=round(total_profit, 2),
+        )
+
     @app.route("/settings/bank-balance", methods=["POST"])
     def update_bank_balance():
         balance_str = request.form.get("bank_balance", "0")

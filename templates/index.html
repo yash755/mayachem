@@ -362,9 +362,11 @@
       </div>
 
       <div class="col-6 col-md-2">
-        <small class="text-muted"><i class="bi bi-droplet-fill text-info me-1"></i>Water Profit</small>
-        <h5 class="mb-0 text-info">₹ {{ current_data.water_profit }}</h5>
-        <small class="text-muted" style="font-size: 0.72rem;">{{ current_data.water_qty }} kg</small>
+        <a href="{{ url_for('water_sales_report', month=current_data.ym) }}" class="text-decoration-none d-block">
+          <small class="text-muted"><i class="bi bi-droplet-fill text-info me-1"></i>Water Profit <i class="bi bi-box-arrow-up-right" style="font-size: 0.65rem;"></i></small>
+          <h5 class="mb-0 text-info">₹ {{ current_data.water_profit }}</h5>
+          <small class="text-muted" style="font-size: 0.72rem;">{{ current_data.water_qty }} kg</small>
+        </a>
       </div>
 
     </div>
@@ -512,7 +514,9 @@ document.addEventListener('DOMContentLoaded', function() {
           <td class="fw-semibold {% if m.profit_per_kg >= 0 %}text-success{% else %}text-danger{% endif %}">
             ₹ {{ "%.2f"|format(m.profit_per_kg) }}
           </td>
-          <td class="fw-semibold text-info">₹ {{ m.water_profit }}</td>
+          <td class="fw-semibold">
+            <a href="{{ url_for('water_sales_report', month=m.ym) }}" class="text-info text-decoration-none">₹ {{ m.water_profit }}</a>
+          </td>
           <td class="text-danger">₹ {{ m.expense }}</td>
           <td style="color: #fd7e14;">₹ {{ m.not_yet_given }}</td>
 
@@ -565,8 +569,10 @@ document.addEventListener('DOMContentLoaded', function() {
           </div>
           {% if m.water_profit > 0 %}
           <div class="col-12">
-            <span class="text-muted" style="font-size:0.72rem;"><i class="bi bi-droplet-fill text-info me-1"></i>Water Profit:</span>
-            <strong class="text-info ms-1">₹ {{ m.water_profit }}</strong>
+            <a href="{{ url_for('water_sales_report', month=m.ym) }}" class="text-decoration-none">
+              <span class="text-muted" style="font-size:0.72rem;"><i class="bi bi-droplet-fill text-info me-1"></i>Water Profit:</span>
+              <strong class="text-info ms-1">₹ {{ m.water_profit }}</strong>
+            </a>
           </div>
           {% endif %}
         </div>

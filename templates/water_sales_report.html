@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h4 class="mb-0">
+      <i class="bi bi-droplet-fill text-info me-2"></i>Water Sales &amp; Profit
+      {% if selected_month %}
+      <span class="badge bg-info text-dark ms-1">{{ selected_month }}</span>
+      {% else %}
+      <span class="badge bg-secondary ms-1">All Months</span>
+      {% endif %}
+    </h4>
+    <small class="text-muted">All sales containing Water product (CP = ₹0, full selling amount is profit)</small>
+  </div>
+  <div class="d-flex align-items-center gap-2">
+    <form method="get" class="d-flex align-items-center gap-2">
+      <select name="month" class="form-select form-select-sm" style="min-width: 150px;" onchange="this.form.submit()">
+        <option value="" {% if not selected_month %}selected{% endif %}>All Months</option>
+        {% for ym in available_months %}
+        <option value="{{ ym }}" {% if selected_month == ym %}selected{% endif %}>{{ ym }}</option>
+        {% endfor %}
+      </select>
+    </form>
+    <a href="{{ url_for('index') }}" class="btn btn-sm btn-outline-secondary">
+      <i class="bi bi-arrow-left me-1"></i>Back
+    </a>
+  </div>
+</div>
+
+<!-- Summary Cards -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-4">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-body">
+        <small class="text-muted d-block">Total Water Sold</small>
+        <h4 class="mb-0 fw-bold text-primary">{{ "%.2f"|format(total_qty) }} kg</h4>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-body">
+        <small class="text-muted d-block">Total Water Profit</small>
+        <h4 class="mb-0 fw-bold text-info">₹ {{ "%.2f"|format(total_profit) }}</h4>
+      </div>
+    </div>
+  </div>
+  <div class="col-12 col-md-4">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-body">
+        <small class="text-muted d-block">Total Entries</small>
+        <h4 class="mb-0 fw-bold text-dark">{{ items|length }}</h4>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Water Sales List -->
+<div class="card border-0 shadow-sm">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>Date</th>
+          <th>Client</th>
+          <th>Product</th>
+          <th class="text-end">Water Qty (kg)</th>
+          <th class="text-end">Rate (₹/kg)</th>
+          <th class="text-end">Profit (₹)</th>
+          <th class="text-end">Sale</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+        <tr>
+          <td class="text-nowrap">{{ item.date.strftime('%d-%m-%Y') if item.date else '' }}</td>
+          <td class="fw-medium">{{ item.client_name }}</td>
+          <td>{{ item.product_name }}</td>
+          <td class="text-end fw-semibold">{{ "%.2f"|format(item.qty_kg) }}</td>
+          <td class="text-end text-muted">₹ {{ "%.2f"|format(item.rate) }}</td>
+          <td class="text-end fw-bold text-info">₹ {{ "%.2f"|format(item.profit) }}</td>
+          <td class="text-end">
+            <a href="{{ url_for('sales_form', sale_id=item.sale_id) }}" class="btn btn-sm btn-outline-primary">
+              #{{ item.sale_id }}
+            </a>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="7" class="text-center py-4 text-muted">
+            No water sales found{% if selected_month %} for {{ selected_month }}{% endif %}.
+          </td>
+        </tr>
+        {% endfor %}
+        {% if items %}
+        <tr class="table-light fw-bold">
+          <td colspan="3">TOTAL</td>
+          <td class="text-end">{{ "%.2f"|format(total_qty) }} kg</td>
+          <td></td>
+          <td class="text-end text-info">₹ {{ "%.2f"|format(total_profit) }}</td>
+          <td></td>
+        </tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
