@@ -3224,6 +3224,9 @@ def register_routes(app: Flask) -> None:
                         if not was_black:
                             prod.change_white_stock(item.quantity_kg)
 
+            # Unlink any TaxInvoice referencing this deleted sale
+            TaxInvoice.query.filter_by(linked_sale_id=sale.id).update({"linked_sale_id": None})
+
             db.session.delete(sale)
             commit_or_rollback()
             flash("Deleted", "info")
@@ -6728,6 +6731,17 @@ def register_cli(app: Flask) -> None:
                 )
             )
         invoices = query.order_by(TaxInvoice.invoice_date.desc(), TaxInvoice.id.desc()).all()
+        # Auto-clean any stale linked_sale_id where the Sale was already deleted
+        linked_ids = [i.linked_sale_id for i in invoices if i.linked_sale_id]
+        if linked_ids:
+            existing_sale_ids = {s_id for (s_id,) in db.session.query(Sale.id).filter(Sale.id.in_(linked_ids)).all()}
+            cleaned = False
+            for inv_item in invoices:
+                if inv_item.linked_sale_id and inv_item.linked_sale_id not in existing_sale_ids:
+                    inv_item.linked_sale_id = None
+                    cleaned = True
+            if cleaned:
+                db.session.commit()
         total_amount = round(sum((i.grand_total or 0.0) for i in invoices if not i.is_cancelled), 2)
         invoices_page, pagination = paginate_items(invoices)
         return render_template(
@@ -7170,6 +7184,9 @@ def register_cli(app: Flask) -> None:
     @app.route("/invoices/<int:inv_id>")
     def invoice_view(inv_id):
         inv = TaxInvoice.query.get_or_404(inv_id)
+        if inv.linked_sale_id and not Sale.query.get(inv.linked_sale_id):
+            inv.linked_sale_id = None
+            db.session.commit()
         profile = _get_invoice_profile()
         return render_template(
             "invoice_view.html",
