@@ -355,8 +355,9 @@
         <h5 class="mb-0 {% if current_data.target_kg_left == 0 %}text-success{% else %}text-danger{% endif %}">
           {{ "%.2f"|format(current_data.target_ton_left) }} / {{ "%.2f"|format(current_data.qty_ton) }} ton
         </h5>
-        <small class="text-muted" style="font-size: 0.72rem;">
-          Avg 2m: <strong>₹ {{ current_data.avg_profit_per_kg }}/kg</strong>
+        <small class="text-muted d-block" style="font-size: 0.72rem;">
+          Avg 2m: <strong>₹ {{ current_data.avg_profit_per_kg }}/kg</strong> ·
+          Now: <strong class="{{ 'text-success' if current_data.profit_per_kg >= current_data.avg_profit_per_kg else 'text-danger' }}">₹ {{ "%.2f"|format(current_data.profit_per_kg) }}/kg</strong>
         </small>
       </div>
 
@@ -478,6 +479,7 @@ document.addEventListener('DOMContentLoaded', function() {
                data-bs-toggle="tooltip"
                data-bs-title="Sales - (Cost + Freight)"></i>
           </th>
+          <th>Profit/kg</th>
           <th>Expense (Given)</th>
           <th>Not Yet Given</th>
           <th>
@@ -499,6 +501,9 @@ document.addEventListener('DOMContentLoaded', function() {
           <td>₹ {{ m.freight }}</td>
           <td class="fw-semibold {% if m.gross_pl >= 0 %}text-primary{% else %}text-danger{% endif %}">
             ₹ {{ m.gross_pl }}
+          </td>
+          <td class="fw-semibold {% if m.profit_per_kg >= 0 %}text-success{% else %}text-danger{% endif %}">
+            ₹ {{ "%.2f"|format(m.profit_per_kg) }}
           </td>
           <td class="text-danger">₹ {{ m.expense }}</td>
           <td style="color: #fd7e14;">₹ {{ m.not_yet_given }}</td>
@@ -538,8 +543,9 @@ document.addEventListener('DOMContentLoaded', function() {
             <span>₹ {{ m.cp }} / ₹ {{ m.freight }}</span>
           </div>
           <div class="col-6 text-end">
-            <span class="text-muted d-block" style="font-size:0.72rem;">Profit Before Exp.</span>
+            <span class="text-muted d-block" style="font-size:0.72rem;">Profit Before Exp. (₹/kg)</span>
             <strong class="{% if m.gross_pl >= 0 %}text-primary{% else %}text-danger{% endif %}">₹ {{ m.gross_pl }}</strong>
+            <small class="ms-1 {% if m.profit_per_kg >= 0 %}text-success{% else %}text-danger{% endif %}">(₹{{ "%.2f"|format(m.profit_per_kg) }}/kg)</small>
           </div>
           <div class="col-6">
             <span class="text-muted d-block" style="font-size:0.72rem;">Expense (Given)</span>

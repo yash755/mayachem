@@ -1763,6 +1763,7 @@ def register_routes(app: Flask) -> None:
                 "cp": cp,
                 "freight": freight,
                 "gross_pl": round(gross_pl, 2),
+                "profit_per_kg": round(gross_pl / qty, 2) if qty > 0 else 0.0,
                 "expense": round(expense, 2),
                 "not_yet_given": round(not_yet_given, 2),
                 "pl": round(net_pl, 2)
@@ -1828,6 +1829,7 @@ def register_routes(app: Flask) -> None:
             "expense": current_given_exp,
             "not_yet_given": current_not_given_exp,
             "pl": current_net_pl,
+            "profit_per_kg": round(current_gross_pl / current["qty_kg"], 2) if (current["qty_kg"] or 0) > 0 else 0.0,
             "avg_profit_per_kg": avg_profit_per_kg,
             "effective_rate": effective_rate,
             "target_kg_left": target_kg_left,
@@ -5227,6 +5229,7 @@ def register_routes(app: Flask) -> None:
                 "cp": cp,
                 "freight": freight,
                 "gross_pl": round(gross_pl, 2),
+                "profit_per_kg": round(gross_pl / qty, 2) if qty > 0 else 0.0,
                 "expense": round(expense, 2),
                 "not_yet_given": round(not_yet_given, 2),
                 "pl": round(net_pl, 2)
@@ -5247,6 +5250,7 @@ def register_routes(app: Flask) -> None:
             "cp": round(total_cp, 2),
             "freight": round(total_freight, 2),
             "gross_pl": round(total_gross_pl, 2),
+            "profit_per_kg": round(total_gross_pl / total_qty, 2) if total_qty > 0 else 0.0,
             "expense": round(total_expense, 2),
             "not_yet_given": round(total_not_yet_given, 2),
             "pl": round(total_pl, 2)
