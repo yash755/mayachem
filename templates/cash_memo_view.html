@@ -1,0 +1,229 @@
+{% extends "base.html" %}
+{% block title %}Cash Memo {{ memo.memo_no }}{% endblock %}
+
+{% block content %}
+<style>
+  .cm-sheet {
+    background: #fff;
+    width: 190mm;
+    margin: 0 auto;
+    padding: 12mm 12mm;
+    font-family: Arial, Helvetica, sans-serif;
+    color: #111;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+    border: 1px solid #d9e1ec;
+  }
+  .cm-banner {
+    background: #17365D;
+    color: #fff;
+    text-align: center;
+    padding: 10px 12px 8px 12px;
+  }
+  .cm-banner .cm-company {
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: 1px;
+  }
+  .cm-banner .cm-subtitle {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    margin-top: 2px;
+    opacity: 0.95;
+  }
+  .cm-mobile {
+    text-align: center;
+    font-size: 12px;
+    font-weight: 600;
+    color: #17365D;
+    padding: 6px 0 10px 0;
+    border-bottom: 1.5px solid #17365D;
+  }
+  .cm-meta {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 12px 0;
+    font-size: 12.5px;
+  }
+  .cm-meta td {
+    padding: 5px 4px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+  .cm-meta .cm-lbl {
+    font-weight: 700;
+    color: #17365D;
+    width: 16%;
+    white-space: nowrap;
+  }
+  .cm-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    margin-top: 8px;
+  }
+  .cm-table thead th {
+    background: #17365D;
+    color: #fff;
+    padding: 8px 8px;
+    font-weight: 700;
+    border: 1px solid #17365D;
+  }
+  .cm-table tbody td {
+    padding: 8px 8px;
+    border: 1px solid #cbd5e1;
+    height: 32px;
+  }
+  .cm-table tbody tr:nth-child(even) td {
+    background: #F3F6FA;
+  }
+  .cm-table tfoot td {
+    background: #17365D;
+    color: #fff;
+    font-weight: 700;
+    padding: 9px 8px;
+    border: 1px solid #17365D;
+    font-size: 13.5px;
+  }
+  .cm-sigs {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 48px;
+    padding: 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #17365D;
+  }
+  .cm-sigs div {
+    border-top: 1px solid #64748b;
+    padding-top: 6px;
+    min-width: 160px;
+    text-align: center;
+  }
+
+  @media print {
+    @page { size: A4 portrait; margin: 8mm; }
+    nav.navbar, .d-print-none { display: none !important; }
+    body { background: #fff !important; }
+    .container { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
+    .cm-sheet { box-shadow: none !important; border: none !important; width: 100% !important; padding: 0 !important; }
+  }
+</style>
+
+<!-- Action Bar -->
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 d-print-none">
+  <a href="{{ url_for('cash_memos_list') }}" class="btn btn-sm btn-outline-secondary">
+    <i class="bi bi-arrow-left me-1"></i>All Cash Memos
+  </a>
+  <div class="d-flex flex-wrap gap-2">
+    <button type="button" class="btn btn-sm btn-primary" onclick="window.print()">
+      <i class="bi bi-printer me-1"></i>Print
+    </button>
+    <button type="button" class="btn btn-sm btn-success" id="downloadCmPdfBtn" onclick="downloadCashMemoPdf()">
+      <i class="bi bi-file-earmark-pdf me-1"></i>Download PDF
+    </button>
+    <a href="{{ url_for('cash_memo_form', memo_id=memo.id) }}" class="btn btn-sm btn-outline-dark">
+      <i class="bi bi-pencil me-1"></i>Edit
+    </a>
+  </div>
+</div>
+
+<!-- Printable / PDF Sheet -->
+<div id="cashMemoPdfRoot" class="cm-sheet">
+  <div class="cm-banner">
+    <div class="cm-company">{{ memo.company_name }}</div>
+    <div class="cm-subtitle">CASH MEMO</div>
+  </div>
+  {% if memo.mobile %}
+  <div class="cm-mobile">Mobile: {{ memo.mobile }}</div>
+  {% endif %}
+
+  <table class="cm-meta">
+    <tr>
+      {% if memo.memo_no %}
+      <td class="cm-lbl">Memo No.:</td>
+      <td style="width: 38%; font-weight: 700;">{{ memo.memo_no }}</td>
+      <td class="cm-lbl" style="text-align: right; padding-right: 8px;">Date:</td>
+      <td style="width: 24%; font-weight: 700;">{{ memo.memo_date.strftime('%d-%b-%Y') }}</td>
+      {% else %}
+      <td class="cm-lbl">Date:</td>
+      <td colspan="3" style="font-weight: 700;">{{ memo.memo_date.strftime('%d-%b-%Y') }}</td>
+      {% endif %}
+    </tr>
+    <tr>
+      <td class="cm-lbl">Customer Name:</td>
+      <td colspan="3" style="font-weight: 700;">{{ memo.customer_name }}</td>
+    </tr>
+  </table>
+
+  <table class="cm-table">
+    <thead>
+      <tr>
+        <th style="width: 10%; text-align: center;">S. No.</th>
+        <th style="width: 44%;">Particulars</th>
+        <th style="width: 14%; text-align: right;">Qty</th>
+        <th style="width: 15%; text-align: right;">Rate (₹)</th>
+        <th style="width: 17%; text-align: right;">Amount (₹)</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for it in memo.items %}
+      <tr>
+        <td style="text-align: center;">{{ loop.index }}</td>
+        <td style="font-weight: 600;">{{ it.particulars }}</td>
+        <td style="text-align: right;">{{ "%g"|format(it.quantity) }}</td>
+        <td style="text-align: right;">{{ fmt_inr(it.rate, 2) }}</td>
+        <td style="text-align: right; font-weight: 600;">{{ fmt_inr(it.amount, 2) }}</td>
+      </tr>
+      {% endfor %}
+      {% set pad_rows = 5 - (memo.items|length) %}
+      {% if pad_rows > 0 %}
+        {% for idx in range(pad_rows) %}
+        <tr>
+          <td style="text-align: center; color: #94a3b8;">{{ memo.items|length + idx + 1 }}</td>
+          <td></td><td></td><td></td><td></td>
+        </tr>
+        {% endfor %}
+      {% endif %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td colspan="4" style="text-align: left; letter-spacing: 0.5px;">GRAND TOTAL</td>
+        <td style="text-align: right; white-space: nowrap;">₹ {{ fmt_inr(memo.grand_total, 2) }}</td>
+      </tr>
+    </tfoot>
+  </table>
+
+  <div style="text-align: right; margin-top: 32px; padding-right: 8px; font-size: 13px; font-weight: 700; color: #17365D;">
+    Vasu Kansal
+  </div>
+  <div style="text-align: center; margin-top: 18px; font-size: 11px; color: #64748b; font-style: italic;">
+    This is a computer-generated cash memo and does not require a signature.
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+<script>
+function downloadCashMemoPdf() {
+  const btn = document.getElementById('downloadCmPdfBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<i class="bi bi-hourglass-split me-1"></i>Generating PDF…';
+  const el = document.getElementById('cashMemoPdfRoot');
+  const safeName = 'CashMemo_{{ memo.memo_no or memo.id }}'.replace(/[^A-Za-z0-9_-]/g, '_') + '.pdf';
+  const opt = {
+    margin: 8,
+    filename: safeName,
+    image: { type: 'jpeg', quality: 0.98 },
+    html2canvas: { scale: 2, useCORS: true },
+    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+  };
+  html2pdf().set(opt).from(el).save().then(() => {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="bi bi-file-earmark-pdf me-1"></i>Download PDF';
+  }).catch(() => {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="bi bi-file-earmark-pdf me-1"></i>Download PDF';
+    window.print();
+  });
+}
+</script>
+{% endblock %}

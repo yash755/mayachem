@@ -213,6 +213,32 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
             db.session.commit()
         except Exception:
             db.session.rollback()
+
+        # If cash_memo.memo_no was created as NOT NULL earlier, rebuild table cleanly so memo_no is optional
+        try:
+            cols = db.session.execute(text("PRAGMA table_info(cash_memo);")).fetchall()
+            memo_no_col = next((c for c in cols if c[1] == "memo_no"), None)
+            if memo_no_col and memo_no_col[3] == 1:  # notnull == 1
+                db.session.execute(text("ALTER TABLE cash_memo RENAME TO cash_memo_old;"))
+                db.session.execute(text(
+                    "CREATE TABLE cash_memo ("
+                    "id INTEGER PRIMARY KEY, "
+                    "memo_no VARCHAR(64), "
+                    "memo_date DATE NOT NULL, "
+                    "customer_name VARCHAR(200) NOT NULL, "
+                    "company_name VARCHAR(160) NOT NULL, "
+                    "mobile VARCHAR(40), "
+                    "grand_total FLOAT NOT NULL, "
+                    "created_at DATETIME)"
+                ))
+                db.session.execute(text(
+                    "INSERT INTO cash_memo (id, memo_no, memo_date, customer_name, company_name, mobile, grand_total, created_at) "
+                    "SELECT id, memo_no, memo_date, customer_name, company_name, mobile, grand_total, created_at FROM cash_memo_old;"
+                ))
+                db.session.execute(text("DROP TABLE cash_memo_old;"))
+                db.session.commit()
+        except Exception:
+            db.session.rollback()
         
         # Seed ExpenseCategory if empty
         if ExpenseCategory.query.count() == 0:
@@ -767,6 +793,28 @@ class TaxInvoiceItem(db.Model):
     unit = db.Column(db.String(16), nullable=False, default="KGS")
     amount = db.Column(db.Float, nullable=False, default=0.0)
     cost_rate = db.Column(db.Float, nullable=True)  # Selected batch cost rate (Admin-only, used when copying to Sale)
+
+
+class CashMemo(db.Model):
+    """Independent Cash Memo (Admin-only, never touches stock or ledgers)."""
+    id = db.Column(db.Integer, primary_key=True)
+    memo_no = db.Column(db.String(64), nullable=True)
+    memo_date = db.Column(db.Date, nullable=False)
+    customer_name = db.Column(db.String(200), nullable=False, default="")
+    company_name = db.Column(db.String(160), nullable=False, default="MAYA CHEMICALS")
+    mobile = db.Column(db.String(40), nullable=True, default="8506807392")
+    grand_total = db.Column(db.Float, nullable=False, default=0.0)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    items = db.relationship("CashMemoItem", backref="memo", cascade="all, delete-orphan")
+
+
+class CashMemoItem(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    memo_id = db.Column(db.Integer, db.ForeignKey("cash_memo.id"), nullable=False)
+    particulars = db.Column(db.String(240), nullable=False)
+    quantity = db.Column(db.Float, nullable=False, default=0.0)
+    rate = db.Column(db.Float, nullable=False, default=0.0)
+    amount = db.Column(db.Float, nullable=False, default=0.0)
 
 
 class ProductWastage(db.Model):
@@ -7262,6 +7310,145 @@ def register_cli(app: Flask) -> None:
         db.session.commit()
         flash("Invoice company profile & access settings saved.", "success")
         return redirect(url_for("invoices_list"))
+
+    # -------------------------------------------------------------------------
+    # Cash Memo Module (Admin-only, PDF + Print)
+    # -------------------------------------------------------------------------
+    def _suggest_next_memo_no() -> str:
+        existing = CashMemo.query.all()
+        max_seq = 0
+        for m in existing:
+            no = (m.memo_no or "").strip()
+            if no.upper().startswith("CM-"):
+                tail = no[3:]
+                if tail.isdigit():
+                    max_seq = max(max_seq, int(tail))
+        return f"CM-{max_seq + 1:03d}"
+
+    @app.route("/cash-memos")
+    def cash_memos_list():
+        month_filter = (request.args.get("month") or "").strip()
+        q = (request.args.get("q") or "").strip()
+        query = CashMemo.query
+        if month_filter:
+            try:
+                yr, mo = map(int, month_filter.split("-"))
+                m_start = date(yr, mo, 1)
+                m_end = date(yr + 1, 1, 1) if mo == 12 else date(yr, mo + 1, 1)
+                query = query.filter(CashMemo.memo_date >= m_start, CashMemo.memo_date < m_end)
+            except Exception:
+                pass
+        if q:
+            like = f"%{q}%"
+            query = query.filter(db.or_(CashMemo.memo_no.ilike(like), CashMemo.customer_name.ilike(like)))
+        memos = query.order_by(CashMemo.memo_date.desc(), CashMemo.id.desc()).all()
+        total_amount = round(sum((m.grand_total or 0.0) for m in memos), 2)
+        memos_page, pagination = paginate_items(memos)
+        return render_template(
+            "cash_memos_list.html",
+            memos=memos_page,
+            pagination=pagination,
+            month_filter=month_filter,
+            q=q,
+            total_amount=total_amount,
+            fmt_inr=format_indian_number,
+        )
+
+    @app.route("/cash-memos/new", methods=["GET", "POST"])
+    @app.route("/cash-memos/<int:memo_id>/edit", methods=["GET", "POST"])
+    def cash_memo_form(memo_id=None):
+        memo = CashMemo.query.get_or_404(memo_id) if memo_id else None
+        clients = Client.query.filter_by(is_active=True, is_client=True).order_by(Client.name.asc()).all()
+        products = Product.query.order_by(Product.name.asc()).all()
+        today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+
+        if request.method == "POST":
+            try:
+                memo_no = (request.form.get("memo_no") or "").strip()
+                memo_date = _parse_date(request.form.get("memo_date") or "")
+                customer_name = (request.form.get("customer_name") or "").strip()
+                company_name = (request.form.get("company_name") or "MAYA CHEMICALS").strip() or "MAYA CHEMICALS"
+                mobile = (request.form.get("mobile") or "8506807392").strip()
+                if not customer_name:
+                    raise ValueError("Customer Name is required.")
+
+                if memo_no:
+                    dup = CashMemo.query.filter(CashMemo.memo_no == memo_no)
+                    if memo:
+                        dup = dup.filter(CashMemo.id != memo.id)
+                    if dup.first():
+                        raise ValueError(f"Memo No. '{memo_no}' already exists.")
+
+                if not memo:
+                    memo = CashMemo(memo_no=memo_no or None, memo_date=memo_date)
+                    db.session.add(memo)
+                else:
+                    memo.memo_no = memo_no or None
+                    memo.memo_date = memo_date
+
+                memo.customer_name = customer_name
+                memo.company_name = company_name
+                memo.mobile = mobile
+
+                db.session.flush()
+                CashMemoItem.query.filter_by(memo_id=memo.id).delete()
+
+                parts = request.form.getlist("item_particulars[]")
+                qtys = request.form.getlist("item_qty[]")
+                rates = request.form.getlist("item_rate[]")
+                grand = 0.0
+                added = 0
+                for i in range(len(parts)):
+                    p_txt = (parts[i] or "").strip()
+                    if not p_txt:
+                        continue
+                    q_val = _to_float(qtys[i] if i < len(qtys) else 0, 0.0)
+                    r_val = _to_float(rates[i] if i < len(rates) else 0, 0.0)
+                    amt = round(q_val * r_val, 2)
+                    grand += amt
+                    db.session.add(CashMemoItem(
+                        memo_id=memo.id,
+                        particulars=p_txt,
+                        quantity=q_val,
+                        rate=r_val,
+                        amount=amt,
+                    ))
+                    added += 1
+
+                if added == 0:
+                    raise ValueError("Add at least one item.")
+
+                memo.grand_total = round(grand, 2)
+                db.session.commit()
+                flash(f"Cash Memo {memo.memo_no} saved.", "success")
+                return redirect(url_for("cash_memo_view", memo_id=memo.id))
+            except Exception as exc:
+                db.session.rollback()
+                flash(f"Error saving cash memo: {exc}", "danger")
+
+        suggested_no = (memo.memo_no or "") if memo else ""
+        return render_template(
+            "cash_memo_form.html",
+            memo=memo,
+            suggested_no=suggested_no,
+            today_str=today_ist.strftime("%Y-%m-%d"),
+            clients=clients,
+            products=products,
+        )
+
+    @app.route("/cash-memos/<int:memo_id>")
+    def cash_memo_view(memo_id):
+        memo = CashMemo.query.get_or_404(memo_id)
+        return render_template("cash_memo_view.html", memo=memo, fmt_inr=format_indian_number)
+
+    @app.route("/cash-memos/<int:memo_id>/delete", methods=["POST"])
+    def cash_memo_delete(memo_id):
+        memo = CashMemo.query.get_or_404(memo_id)
+        no = memo.memo_no
+        db.session.delete(memo)
+        db.session.commit()
+        flash(f"Cash Memo {no} deleted.", "success")
+        return redirect(url_for("cash_memos_list"))
 
 # -----------------------------------------------------------------------------
 # Run (local dev)
