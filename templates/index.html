@@ -311,6 +311,15 @@
       </div>
 
       <div class="col-6 col-md-2">
+        <a href="{{ url_for('expenses_list', month=current_data.ym) }}" class="text-decoration-none d-block" title="Expense (Given) + Not Yet Given">
+          <small class="text-muted">Total Expense <i class="bi bi-box-arrow-up-right" style="font-size: 0.65rem;"></i></small>
+          <h5 class="text-danger mb-0">
+            ₹ {{ "%.2f"|format((current_data.expense or 0) + (current_data.not_yet_given or 0)) }}
+          </h5>
+        </a>
+      </div>
+
+      <div class="col-6 col-md-2">
         <small class="text-muted">Salary Left</small>
         <h5 class="text-danger mb-0">
           ₹ {{ total_salary_left }}

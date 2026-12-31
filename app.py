@@ -245,6 +245,12 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
             db.session.commit()
         except Exception:
             db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE purchase_bill ADD COLUMN linked_purchase_id INTEGER;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
         
         # Seed ExpenseCategory if empty
         if ExpenseCategory.query.count() == 0:
@@ -864,6 +870,20 @@ class ChallanItem(db.Model):
     quantity = db.Column(db.Float, nullable=False, default=0.0)
     rate = db.Column(db.Float, nullable=False, default=0.0)
     amount = db.Column(db.Float, nullable=False, default=0.0)
+
+
+class PurchaseBill(db.Model):
+    """Supplier purchase bill PDF/photo shared with CA inside /invoices/purchases."""
+    id = db.Column(db.Integer, primary_key=True)
+    bill_date = db.Column(db.Date, nullable=False)
+    vendor_name = db.Column(db.String(200), nullable=False)
+    invoice_no = db.Column(db.String(80), nullable=True)
+    grand_total = db.Column(db.Float, nullable=False, default=0.0)
+    filename = db.Column(db.String(255), nullable=False)
+    original_name = db.Column(db.String(255), nullable=True)
+    notes = db.Column(db.String(300), nullable=True)
+    linked_purchase_id = db.Column(db.Integer, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
 class ProductWastage(db.Model):
@@ -1567,16 +1587,17 @@ def register_routes(app: Flask) -> None:
         # CA logged in via /invoices/login is strictly locked to read-only /invoices view
         if session.get("user_role") == "ca":
             path = request.path or "/"
+            parts = path.strip("/").split("/")
             is_allowed_ca = (
-                (request.method == "GET" and path in ("/invoices", "/invoices/"))
-                or (
-                    request.method == "GET"
-                    and path.startswith("/invoices/")
-                    and path.rstrip("/").split("/")[-1].isdigit()
+                request.method == "GET"
+                and (
+                    path in ("/invoices", "/invoices/", "/invoices/purchases", "/invoices/purchases/")
+                    or (len(parts) == 2 and parts[0] == "invoices" and parts[1].isdigit())
+                    or (len(parts) == 4 and parts[0] == "invoices" and parts[1] == "purchases" and parts[2].isdigit() and parts[3] == "file")
                 )
             )
             if not is_allowed_ca:
-                flash("CA account has read-only access to Tax Invoices only.", "warning")
+                flash("CA account has read-only access to Tax Invoices & Purchase Bills only.", "warning")
                 return redirect(url_for("invoices_list"))
             return
         if (request.path or "").startswith("/invoices"):
@@ -3410,7 +3431,12 @@ def register_routes(app: Flask) -> None:
         all_purchases = [p for p in query.order_by(Purchase.date.desc()).all() if p.vendor_name in active_vendor_names]
         clients = Client.query.filter_by(is_active=True).order_by(Client.name).all()
         purchases_page, pagination = paginate_items(all_purchases)
-        return render_template("purchases.html", purchases=purchases_page, pagination=pagination, q_list=q_list, clients=clients, month_filter=month_filter)
+        p_ids_page = [p.id for p in purchases_page]
+        purchase_bills_map = {}
+        if p_ids_page:
+            for pb in PurchaseBill.query.filter(PurchaseBill.linked_purchase_id.in_(p_ids_page)).all():
+                purchase_bills_map[pb.linked_purchase_id] = pb.id
+        return render_template("purchases.html", purchases=purchases_page, purchase_bills_map=purchase_bills_map, pagination=pagination, q_list=q_list, clients=clients, month_filter=month_filter)
 
 
 
@@ -3473,8 +3499,9 @@ def register_routes(app: Flask) -> None:
             "  ]\n"
             "}\n"
             "Notes:\n"
-            "- If quantity is in MT / Ton, convert to kg (multiply by 1000) and divide rate by 1000.\n"
-            "- Ignore tax summary rows (CGST/SGST/IGST/Round Off) in items.\n"
+            "- Include EVERY line item from the Description of Goods table (chemicals AND cans/drums/packaging/bottles/etc.).\n"
+            "- If quantity is in MT / Ton, convert to kg (multiply by 1000) and divide rate by 1000; if in cans/pcs/nos, keep the number as-is.\n"
+            "- Only ignore tax summary rows (CGST/SGST/IGST/Round Off) in items.\n"
         )
 
         payload = {
@@ -3506,6 +3533,22 @@ def register_routes(app: Flask) -> None:
                 body = _json.loads(resp.read().decode("utf-8"))
             text_out = body["candidates"][0]["content"]["parts"][0]["text"]
             parsed = _json.loads(text_out)
+
+            # Save the scanned PDF/photo immediately so saving the Purchase auto-creates the PurchaseBill for CA
+            import uuid
+            from werkzeug.utils import secure_filename
+            orig = secure_filename(f.filename)
+            ext = os.path.splitext(orig)[1].lower() or ".pdf"
+            if ext not in (".pdf", ".jpg", ".jpeg", ".png", ".webp"):
+                ext = ".pdf"
+            stored_name = f"{uuid.uuid4().hex}{ext}"
+            bills_dir = os.path.join(app.instance_path, "purchase_bills")
+            os.makedirs(bills_dir, exist_ok=True)
+            with open(os.path.join(bills_dir, stored_name), "wb") as out_f:
+                out_f.write(raw_bytes)
+
+            parsed["stored_filename"] = stored_name
+            parsed["original_name"] = orig
             return jsonify({"ok": True, "data": parsed})
         except urllib.error.HTTPError as he:
             err_body = he.read().decode("utf-8", errors="ignore")[:300]
@@ -3606,9 +3649,26 @@ def register_routes(app: Flask) -> None:
                 purchase.igst_amount = round(igst, 2)
                 purchase.grand_total = round(grand_total, 2)
 
+                # Auto-create PurchaseBill in /invoices/purchases (CA portal) if a bill was scanned
+                scanned_file = (request.form.get("scanned_bill_filename") or "").strip()
+                if scanned_file:
+                    db.session.add(PurchaseBill(
+                        bill_date=purchase.date,
+                        vendor_name=purchase.vendor_name,
+                        invoice_no=(request.form.get("scanned_invoice_no") or "").strip() or None,
+                        grand_total=purchase.grand_total,
+                        filename=scanned_file,
+                        original_name=(request.form.get("scanned_bill_orig_name") or "").strip() or scanned_file,
+                        linked_purchase_id=purchase.id,
+                        notes=f"Auto-added from Purchase #{purchase.id}",
+                    ))
+
                 db.session.commit()
 
-                flash("Purchase created successfully", "success")
+                if scanned_file:
+                    flash("Purchase created and Purchase Bill added to CA Portal (/invoices/purchases).", "success")
+                else:
+                    flash("Purchase created successfully", "success")
                 return redirect(url_for("purchases"))
 
             except Exception as exc:
@@ -7695,6 +7755,135 @@ def register_cli(app: Flask) -> None:
         db.session.commit()
         flash("Invoice company profile & access settings saved.", "success")
         return redirect(url_for("invoices_list"))
+
+    # -------------------------------------------------------------------------
+    # Purchase Bills inside /invoices Portal (Admin uploads, CA read-only)
+    # -------------------------------------------------------------------------
+    def _purchase_bills_dir() -> str:
+        d = os.path.join(app.instance_path, "purchase_bills")
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    @app.route("/invoices/purchases")
+    def invoices_purchases_list():
+        month_filter = (request.args.get("month") or "").strip()
+        vendor_filter = (request.args.get("vendor") or "").strip()
+        q = (request.args.get("q") or "").strip()
+
+        query = PurchaseBill.query
+        if month_filter:
+            try:
+                yr, mo = map(int, month_filter.split("-"))
+                m_start = date(yr, mo, 1)
+                m_end = date(yr + 1, 1, 1) if mo == 12 else date(yr, mo + 1, 1)
+                query = query.filter(PurchaseBill.bill_date >= m_start, PurchaseBill.bill_date < m_end)
+            except Exception:
+                pass
+        if vendor_filter:
+            query = query.filter(PurchaseBill.vendor_name == vendor_filter)
+        if q:
+            like = f"%{q}%"
+            query = query.filter(
+                db.or_(
+                    PurchaseBill.vendor_name.ilike(like),
+                    PurchaseBill.invoice_no.ilike(like),
+                    PurchaseBill.notes.ilike(like),
+                )
+            )
+
+        bills = query.order_by(PurchaseBill.bill_date.desc(), PurchaseBill.id.desc()).all()
+        total_amount = round(sum((b.grand_total or 0.0) for b in bills), 2)
+        bills_page, pagination = paginate_items(bills)
+
+        vendor_choices = sorted({
+            r[0] for r in db.session.query(PurchaseBill.vendor_name).distinct().all() if r[0]
+        }, key=str.lower)
+        all_vendors = Client.query.filter_by(is_active=True).order_by(Client.name.asc()).all()
+        today_str = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
+
+        return render_template(
+            "invoices_purchases.html",
+            bills=bills_page,
+            pagination=pagination,
+            month_filter=month_filter,
+            vendor_filter=vendor_filter,
+            q=q,
+            vendor_choices=vendor_choices,
+            all_vendors=all_vendors,
+            total_amount=total_amount,
+            today_str=today_str,
+            fmt_inr=format_indian_number,
+            is_admin=bool(session.get("user")),
+        )
+
+    @app.route("/invoices/purchases/upload", methods=["POST"])
+    def invoices_purchases_upload():
+        import uuid
+        from werkzeug.utils import secure_filename
+
+        try:
+            bill_date = _parse_date(request.form.get("bill_date") or "")
+            vendor_name = (request.form.get("vendor_name") or "").strip()
+            invoice_no = (request.form.get("invoice_no") or "").strip()
+            grand_total = _to_float(request.form.get("grand_total"), 0.0)
+            notes = (request.form.get("notes") or "").strip()[:300]
+            f = request.files.get("bill_file")
+            if not vendor_name:
+                raise ValueError("Vendor Name is required.")
+            if not f or not f.filename:
+                raise ValueError("Please attach a PDF or photo of the bill.")
+
+            orig = secure_filename(f.filename)
+            ext = os.path.splitext(orig)[1].lower() or ".pdf"
+            if ext not in (".pdf", ".jpg", ".jpeg", ".png", ".webp"):
+                raise ValueError("Only PDF, JPG, PNG, or WEBP files are allowed.")
+
+            stored_name = f"{uuid.uuid4().hex}{ext}"
+            save_path = os.path.join(_purchase_bills_dir(), stored_name)
+            f.save(save_path)
+
+            db.session.add(PurchaseBill(
+                bill_date=bill_date,
+                vendor_name=vendor_name,
+                invoice_no=invoice_no or None,
+                grand_total=round(grand_total, 2),
+                filename=stored_name,
+                original_name=orig,
+                notes=notes or None,
+            ))
+            db.session.commit()
+            flash(f"Purchase bill for {vendor_name} uploaded.", "success")
+        except Exception as exc:
+            db.session.rollback()
+            flash(f"Upload failed: {exc}", "danger")
+        return redirect(url_for("invoices_purchases_list"))
+
+    @app.route("/invoices/purchases/<int:bill_id>/file")
+    def invoices_purchases_file(bill_id):
+        from flask import send_from_directory
+        bill = PurchaseBill.query.get_or_404(bill_id)
+        as_download = request.args.get("download") == "1"
+        dl_name = bill.original_name or bill.filename
+        return send_from_directory(
+            _purchase_bills_dir(),
+            bill.filename,
+            as_attachment=as_download,
+            download_name=dl_name,
+        )
+
+    @app.route("/invoices/purchases/<int:bill_id>/delete", methods=["POST"])
+    def invoices_purchases_delete(bill_id):
+        bill = PurchaseBill.query.get_or_404(bill_id)
+        fpath = os.path.join(_purchase_bills_dir(), bill.filename)
+        try:
+            if os.path.exists(fpath):
+                os.remove(fpath)
+        except Exception:
+            pass
+        db.session.delete(bill)
+        db.session.commit()
+        flash("Purchase bill deleted.", "info")
+        return redirect(url_for("invoices_purchases_list"))
 
     # -------------------------------------------------------------------------
     # Cash Memo Module (Admin-only, PDF + Print)

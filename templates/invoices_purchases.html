@@ -1,0 +1,151 @@
+{% extends "invoices_base.html" %}
+{% block title %}Purchase Bills — CA Portal{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h4 class="fw-bold mb-0"><i class="bi bi-bag-check text-primary me-2"></i>Supplier Purchase Bills</h4>
+    <small class="text-muted">{{ pagination.total if pagination else bills|length }} bill(s) · Total: <strong>₹ {{ fmt_inr(total_amount) }}</strong></small>
+  </div>
+  {% if is_admin %}
+  <button type="button" class="btn btn-sm btn-primary px-3 fw-semibold" data-bs-toggle="modal" data-bs-target="#uploadPurchaseBillModal">
+    <i class="bi bi-upload me-1"></i>Upload Purchase Bill
+  </button>
+  {% endif %}
+</div>
+
+<!-- Filter Bar -->
+<div class="card border-0 shadow-sm p-3 mb-3">
+  <form method="get" class="row g-2 align-items-end">
+    <div class="col-6 col-md-2">
+      <label class="form-label small text-muted mb-1">Month</label>
+      <input type="month" name="month" class="form-control form-control-sm" value="{{ month_filter }}" onchange="this.form.submit()">
+    </div>
+    <div class="col-6 col-md-3">
+      <label class="form-label small text-muted mb-1">Vendor</label>
+      <select name="vendor" class="form-select form-select-sm" onchange="this.form.submit()">
+        <option value="">All Vendors</option>
+        {% for v in vendor_choices %}
+        <option value="{{ v }}" {% if vendor_filter == v %}selected{% endif %}>{{ v }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-12 col-md-4">
+      <label class="form-label small text-muted mb-1">Search</label>
+      <input type="text" name="q" class="form-control form-control-sm" placeholder="Vendor / Invoice No. / Notes…" value="{{ q }}">
+    </div>
+    <div class="col-12 col-md-auto d-flex gap-2">
+      <button type="submit" class="btn btn-sm btn-primary px-3">Apply</button>
+      {% if month_filter or vendor_filter or q %}
+      <a href="{{ url_for('invoices_purchases_list') }}" class="btn btn-sm btn-outline-secondary">Reset</a>
+      {% endif %}
+    </div>
+  </form>
+</div>
+
+<!-- Table -->
+<div class="card border-0 shadow-sm">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th class="ps-3">Bill Date</th>
+          <th>Vendor</th>
+          <th>Invoice No.</th>
+          <th class="text-end">Grand Total</th>
+          <th>Notes</th>
+          <th class="text-end pe-3">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for b in bills %}
+        <tr>
+          <td class="ps-3 text-nowrap text-muted">{{ b.bill_date.strftime('%d-%b-%Y') }}</td>
+          <td class="fw-semibold">{{ b.vendor_name }}</td>
+          <td class="text-nowrap">{{ b.invoice_no or '—' }}</td>
+          <td class="text-end fw-bold text-nowrap">₹ {{ fmt_inr(b.grand_total, 2) }}</td>
+          <td class="small text-muted">
+            {% if is_admin and b.linked_purchase_id %}
+              <a href="{{ url_for('edit_purchase', purchase_id=b.linked_purchase_id) }}" class="badge bg-info-subtle text-info-emphasis border text-decoration-none me-1">
+                Purchase #{{ b.linked_purchase_id }}
+              </a>
+            {% endif %}
+            {{ b.notes or ('—' if not (is_admin and b.linked_purchase_id) else '') }}
+          </td>
+          <td class="text-end pe-3 text-nowrap">
+            <a href="{{ url_for('invoices_purchases_file', bill_id=b.id) }}" target="_blank" class="btn btn-sm btn-outline-primary" title="View Bill">
+              <i class="bi bi-eye me-1"></i>View
+            </a>
+            <a href="{{ url_for('invoices_purchases_file', bill_id=b.id, download=1) }}" class="btn btn-sm btn-outline-success ms-1" title="Download">
+              <i class="bi bi-download"></i>
+            </a>
+            {% if is_admin %}
+            <form method="post" action="{{ url_for('invoices_purchases_delete', bill_id=b.id) }}" class="d-inline" onsubmit="return confirm('Delete this purchase bill?');">
+              <button type="submit" class="btn btn-sm btn-outline-danger ms-1" title="Delete"><i class="bi bi-trash"></i></button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="6" class="text-center text-muted py-5">No purchase bills uploaded yet.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% include "_pagination.html" %}
+
+{% if is_admin %}
+<!-- Upload Purchase Bill Modal -->
+<div class="modal fade" id="uploadPurchaseBillModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="post" action="{{ url_for('invoices_purchases_upload') }}" enctype="multipart/form-data">
+        <div class="modal-header bg-primary text-white border-0">
+          <h5 class="modal-title fw-bold"><i class="bi bi-upload me-2"></i>Upload Supplier Purchase Bill</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body p-4">
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Bill File (PDF or Photo) *</label>
+            <input type="file" name="bill_file" accept="application/pdf,image/*" class="form-control" required>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-6">
+              <label class="form-label small fw-semibold">Bill Date *</label>
+              <input type="date" name="bill_date" class="form-control form-control-sm" value="{{ today_str }}" required>
+            </div>
+            <div class="col-6">
+              <label class="form-label small fw-semibold">Invoice No.</label>
+              <input type="text" name="invoice_no" class="form-control form-control-sm" placeholder="e.g. MSBC-2862">
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Vendor Name *</label>
+            <input type="text" name="vendor_name" list="vendorListSuggest" class="form-control form-control-sm" placeholder="Select or type vendor name" required>
+            <datalist id="vendorListSuggest">
+              {% for v in all_vendors %}<option value="{{ v.name }}">{% endfor %}
+            </datalist>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Grand Total (₹)</label>
+            <input type="number" step="0.01" name="grand_total" class="form-control form-control-sm" value="0">
+          </div>
+          <div class="mb-0">
+            <label class="form-label small fw-semibold">Notes (optional)</label>
+            <input type="text" name="notes" maxlength="300" class="form-control form-control-sm">
+          </div>
+        </div>
+        <div class="modal-footer border-0 pt-0 p-4">
+          <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary px-4 fw-bold">Upload</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

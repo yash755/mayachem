@@ -27,6 +27,9 @@
 {% endif %}
 
 <form method="post" class="card shadow-sm p-3">
+    <input type="hidden" name="scanned_bill_filename" id="scannedBillFilename" value="">
+    <input type="hidden" name="scanned_bill_orig_name" id="scannedBillOrigName" value="">
+    <input type="hidden" name="scanned_invoice_no" id="scannedInvoiceNo" value="">
 
     <div class="row g-3">
 
@@ -261,6 +264,9 @@
                 return;
             }
             const d = res.data || {};
+            if (d.stored_filename) document.getElementById("scannedBillFilename").value = d.stored_filename;
+            if (d.original_name) document.getElementById("scannedBillOrigName").value = d.original_name;
+            if (d.invoice_no) document.getElementById("scannedInvoiceNo").value = d.invoice_no;
             if (d.date) {
                 const dateEl = document.querySelector('input[name="date"]');
                 if (dateEl) dateEl.value = d.date;
