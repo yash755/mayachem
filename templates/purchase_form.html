@@ -5,6 +5,27 @@
     {{ "Edit Purchase" if purchase else "New Purchase" }}
 </h3>
 
+{% if not purchase %}
+<!-- AI Bill Scanner (PDF or Camera Photo) -->
+<div class="card border-0 shadow-sm mb-3 bg-primary-subtle">
+    <div class="card-body py-3">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div>
+                <div class="fw-bold text-primary"><i class="bi bi-camera-fill me-1"></i>Scan Purchase Bill (PDF or Photo)</div>
+                <small class="text-muted">Upload a PDF or snap a photo of the supplier bill to auto-fill Vendor, Date, Products, Qty, Rate &amp; GST.</small>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <input type="file" id="billScanInput" accept="application/pdf,image/*" class="form-control form-control-sm" style="max-width: 240px;">
+                <button type="button" id="billScanBtn" class="btn btn-sm btn-primary fw-semibold px-3" onclick="scanPurchaseBill()">
+                    <i class="bi bi-magic me-1"></i>Scan &amp; Auto-Fill
+                </button>
+            </div>
+        </div>
+        <div id="billScanStatus" class="mt-2 small d-none"></div>
+    </div>
+</div>
+{% endif %}
+
 <form method="post" class="card shadow-sm p-3">
 
     <div class="row g-3">
@@ -214,6 +235,84 @@
     window.onload = function () {
         calculateTotal();
     };
+
+    async function scanPurchaseBill() {
+        const input = document.getElementById("billScanInput");
+        const btn = document.getElementById("billScanBtn");
+        const statusEl = document.getElementById("billScanStatus");
+        if (!input || !input.files || !input.files[0]) {
+            statusEl.className = "mt-2 small text-danger";
+            statusEl.textContent = "Please choose a PDF or photo first.";
+            return;
+        }
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Scanning…';
+        statusEl.className = "mt-2 small text-primary";
+        statusEl.textContent = "Reading bill with Gemini AI…";
+
+        try {
+            const fd = new FormData();
+            fd.append("bill_file", input.files[0]);
+            const resp = await fetch("/api/purchases/parse-bill", { method: "POST", body: fd, credentials: "same-origin" });
+            const res = await resp.json();
+            if (!res.ok) {
+                statusEl.className = "mt-2 small text-danger";
+                statusEl.textContent = res.error || "Could not extract bill details.";
+                return;
+            }
+            const d = res.data || {};
+            if (d.date) {
+                const dateEl = document.querySelector('input[name="date"]');
+                if (dateEl) dateEl.value = d.date;
+            }
+            const vSel = document.querySelector('select[name="vendor_id"]');
+            const vTxt = document.querySelector('input[name="vendor_name"]');
+            if (d.vendor_id && vSel) {
+                vSel.value = String(d.vendor_id);
+                if (vTxt) vTxt.value = "";
+            } else if (d.vendor_name && vTxt) {
+                if (vSel) vSel.value = "";
+                vTxt.value = d.vendor_name;
+            }
+            if (typeof d.freight === "number") {
+                const frEl = document.getElementById("freight");
+                if (frEl) frEl.value = d.freight;
+            }
+            if (typeof d.gst_percent === "number") {
+                const gstSel = document.getElementById("gst_percent");
+                if (gstSel) {
+                    const allowed = [0, 4, 5, 12, 18, 28];
+                    const closest = allowed.reduce((a, b) => Math.abs(b - d.gst_percent) < Math.abs(a - d.gst_percent) ? b : a);
+                    gstSel.value = String(closest);
+                }
+            }
+            if (Array.isArray(d.items) && d.items.length) {
+                const tbody = document.getElementById("items-body");
+                const templateRow = tbody.querySelector(".item-row").cloneNode(true);
+                tbody.innerHTML = "";
+                d.items.forEach(it => {
+                    const row = templateRow.cloneNode(true);
+                    const pSel = row.querySelector('select[name="product_id[]"]');
+                    const qIn = row.querySelector('.qty');
+                    const rIn = row.querySelector('.rate');
+                    if (pSel) pSel.value = it.product_id ? String(it.product_id) : "";
+                    if (qIn) qIn.value = it.quantity_kg != null ? it.quantity_kg : "";
+                    if (rIn) rIn.value = it.rate_per_kg != null ? it.rate_per_kg : "";
+                    tbody.appendChild(row);
+                });
+            }
+            calculateTotal();
+            const itemSummary = (d.items || []).map(it => `${it.description || 'Item'} (${it.quantity_kg} kg @ ₹${it.rate_per_kg})`).join(", ");
+            statusEl.className = "mt-2 small text-success fw-semibold";
+            statusEl.textContent = `Extracted${d.invoice_no ? ' (' + d.invoice_no + ')' : ''}: ${d.vendor_name || ''} — ${itemSummary}. Please review and click Save Purchase.`;
+        } catch (err) {
+            statusEl.className = "mt-2 small text-danger";
+            statusEl.textContent = `Error: ${err}`;
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="bi bi-magic me-1"></i>Scan &amp; Auto-Fill';
+        }
+    }
 
 </script>
 

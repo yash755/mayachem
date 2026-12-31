@@ -3415,6 +3415,104 @@ def register_routes(app: Flask) -> None:
 
 
 
+    @app.route("/api/purchases/parse-bill", methods=["POST"])
+    def api_parse_purchase_bill():
+        """Extract purchase details from an uploaded PDF or photo using Gemini 2.5 Flash."""
+        import base64
+        import urllib.request
+        import urllib.error
+        import json as _json
+
+        api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+        if not api_key:
+            return jsonify({"ok": False, "error": "GEMINI_API_KEY is not configured on the server."}), 400
+
+        f = request.files.get("bill_file")
+        if not f or not f.filename:
+            return jsonify({"ok": False, "error": "Please select a PDF or image file."}), 400
+
+        raw_bytes = f.read()
+        if not raw_bytes:
+            return jsonify({"ok": False, "error": "Uploaded file is empty."}), 400
+        if len(raw_bytes) > 10 * 1024 * 1024:
+            return jsonify({"ok": False, "error": "File too large (max 10 MB)."}), 400
+
+        mime = (f.mimetype or "").lower()
+        fname = f.filename.lower()
+        if not mime or mime == "application/octet-stream":
+            if fname.endswith(".pdf"):
+                mime = "application/pdf"
+            elif fname.endswith(".png"):
+                mime = "image/png"
+            elif fname.endswith(".webp"):
+                mime = "image/webp"
+            else:
+                mime = "image/jpeg"
+
+        vendors = Client.query.filter_by(is_active=True).order_by(Client.name.asc()).all()
+        products = Product.query.order_by(Product.name.asc()).all()
+        vendors_list = [{"id": c.id, "name": c.name} for c in vendors]
+        products_list = [{"id": p.id, "name": p.name} for p in products]
+
+        prompt = (
+            "You are an invoice parser for a chemical trading business in India (buyer is Maya Chemicals).\n"
+            "Extract the PURCHASE details from this supplier tax invoice / bill.\n"
+            f"Existing Vendors in our system: {_json.dumps(vendors_list)}\n"
+            f"Existing Products in our system: {_json.dumps(products_list)}\n\n"
+            "Return ONLY a JSON object with this exact schema:\n"
+            "{\n"
+            '  "date": "YYYY-MM-DD",\n'
+            '  "vendor_id": integer or null (match Seller/Supplier against Existing Vendors if clearly same company),\n'
+            '  "vendor_name": "Seller company name from bill",\n'
+            '  "invoice_no": "Invoice number string or empty",\n'
+            '  "freight": number (freight/transport charge if listed separately, else 0),\n'
+            '  "gst_percent": number (overall GST rate like 0, 5, 12, 18, 28 — sum of CGST+SGST or IGST),\n'
+            '  "items": [\n'
+            '    {"product_id": integer or null (match against Existing Products if clearly same product), '
+            '"description": "item name from bill", "quantity_kg": number, "rate_per_kg": number}\n'
+            "  ]\n"
+            "}\n"
+            "Notes:\n"
+            "- If quantity is in MT / Ton, convert to kg (multiply by 1000) and divide rate by 1000.\n"
+            "- Ignore tax summary rows (CGST/SGST/IGST/Round Off) in items.\n"
+        )
+
+        payload = {
+            "contents": [{
+                "parts": [
+                    {"text": prompt},
+                    {"inline_data": {
+                        "mime_type": mime,
+                        "data": base64.b64encode(raw_bytes).decode("ascii"),
+                    }},
+                ]
+            }],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "temperature": 0.1,
+            },
+        }
+
+        model_name = (os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+        req = urllib.request.Request(
+            url,
+            data=_json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                body = _json.loads(resp.read().decode("utf-8"))
+            text_out = body["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = _json.loads(text_out)
+            return jsonify({"ok": True, "data": parsed})
+        except urllib.error.HTTPError as he:
+            err_body = he.read().decode("utf-8", errors="ignore")[:300]
+            return jsonify({"ok": False, "error": f"Gemini API error ({he.code}): {err_body}"}), 502
+        except Exception as exc:
+            return jsonify({"ok": False, "error": f"Failed to parse bill: {exc}"}), 500
+
     @app.route("/purchase/new", methods=["GET", "POST"])
     def new_purchase():
 
