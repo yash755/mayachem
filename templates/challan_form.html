@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit Challan ' ~ (challan.challan_no or ('#' ~ challan.id)) if challan else 'New Challan' }}{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h4 class="fw-bold mb-0"><i class="bi bi-truck text-primary me-2"></i>{{ 'Edit Challan ' ~ (challan.challan_no or ('#' ~ challan.id)) if challan else 'New Challan' }}</h4>
+  <a href="{{ url_for('challans_list') }}" class="btn btn-sm btn-outline-secondary">Back to List</a>
+</div>
+
+<form method="post">
+  <div class="card border-0 shadow-sm p-3 mb-3">
+    <div class="row g-3">
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold">Challan No. (optional)</label>
+        <input type="text" name="challan_no" class="form-control form-control-sm" value="{{ suggested_no }}" placeholder="Optional">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold">Date *</label>
+        <input type="date" name="challan_date" class="form-control form-control-sm" value="{{ challan.challan_date.strftime('%Y-%m-%d') if challan else today_str }}" required>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold">Header Company Name</label>
+        <input type="text" name="company_name" class="form-control form-control-sm" value="{{ challan.company_name if challan else 'MAYA CHEMICALS' }}">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold">Mobile</label>
+        <input type="text" name="mobile" class="form-control form-control-sm" value="{{ challan.mobile if challan else '8506807392' }}">
+      </div>
+      <div class="col-12">
+        <label class="form-label small fw-semibold">Customer Name *</label>
+        <select name="customer_name" class="form-select" required>
+          <option value="">Select party…</option>
+          {% set found_client = namespace(ok=false) %}
+          {% for c in clients %}
+            {% if challan and challan.customer_name == c.name %}{% set found_client.ok = true %}{% endif %}
+            <option value="{{ c.name }}" {% if challan and challan.customer_name == c.name %}selected{% endif %}>{{ c.name }}</option>
+          {% endfor %}
+          {% if challan and challan.customer_name and not found_client.ok %}
+            <option value="{{ challan.customer_name }}" selected>{{ challan.customer_name }}</option>
+          {% endif %}
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <div class="card border-0 shadow-sm p-3 mb-3">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+      <h6 class="fw-bold text-primary mb-0">Particulars / Items</h6>
+      <button type="button" class="btn btn-sm btn-outline-primary" onclick="addChallanRow()">
+        <i class="bi bi-plus-lg me-1"></i>Add Row
+      </button>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th style="width: 6%;" class="text-center">S. No.</th>
+            <th style="width: 48%;">Particulars (Product)</th>
+            <th style="width: 14%;">Qty</th>
+            <th style="width: 14%;">Rate (₹)</th>
+            <th style="width: 14%;" class="text-end">Amount (₹)</th>
+            <th style="width: 4%;"></th>
+          </tr>
+        </thead>
+        <tbody id="challanItemsBody">
+          {% set existing_items = challan.items if challan and challan.items else [None] %}
+          {% for it in existing_items %}
+          <tr>
+            <td class="text-center row-num">{{ loop.index }}</td>
+            <td>
+              <select name="item_particulars[]" class="form-select form-select-sm" required>
+                <option value="">Select product…</option>
+                {% set found_prod = namespace(ok=false) %}
+                {% for p in products %}
+                  {% if it and it.particulars == p.name %}{% set found_prod.ok = true %}{% endif %}
+                  <option value="{{ p.name }}" {% if it and it.particulars == p.name %}selected{% endif %}>{{ p.name }}</option>
+                {% endfor %}
+                {% if it and it.particulars and not found_prod.ok %}
+                  <option value="{{ it.particulars }}" selected>{{ it.particulars }}</option>
+                {% endif %}
+              </select>
+            </td>
+            <td><input type="number" step="0.001" name="item_qty[]" class="form-control form-control-sm c-qty" value="{{ it.quantity if it else '' }}" oninput="recalcChallan()" required></td>
+            <td><input type="number" step="0.01" name="item_rate[]" class="form-control form-control-sm c-rate" value="{{ it.rate if it else '' }}" oninput="recalcChallan()" required></td>
+            <td class="text-end fw-semibold c-amt">0.00</td>
+            <td><button type="button" class="btn btn-sm btn-link text-danger p-0" onclick="removeChallanRow(this)"><i class="bi bi-x-lg"></i></button></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="text-end mt-3 pt-2 border-top">
+      <span class="text-muted me-2">GRAND TOTAL:</span>
+      <span class="fs-5 fw-bold text-primary">₹ <span id="challanGrand">0.00</span></span>
+    </div>
+  </div>
+
+  <div class="text-end">
+    <a href="{{ url_for('challans_list') }}" class="btn btn-light px-4 me-2">Cancel</a>
+    <button type="submit" class="btn btn-primary px-5 fw-bold"><i class="bi bi-save me-1"></i>Save &amp; View PDF</button>
+  </div>
+</form>
+
+<script>
+const CHALLAN_PRODUCT_OPTS = `
+  <option value="">Select product…</option>
+  {% for p in products %}<option value="{{ p.name }}">{{ p.name }}</option>{% endfor %}
+`;
+
+function renumberChallanRows() {
+  document.querySelectorAll('#challanItemsBody tr').forEach((tr, idx) => {
+    const cell = tr.querySelector('.row-num');
+    if (cell) cell.textContent = idx + 1;
+  });
+}
+
+function addChallanRow() {
+  const tr = document.createElement('tr');
+  tr.innerHTML = `
+    <td class="text-center row-num"></td>
+    <td><select name="item_particulars[]" class="form-select form-select-sm" required>${CHALLAN_PRODUCT_OPTS}</select></td>
+    <td><input type="number" step="0.001" name="item_qty[]" class="form-control form-control-sm c-qty" oninput="recalcChallan()" required></td>
+    <td><input type="number" step="0.01" name="item_rate[]" class="form-control form-control-sm c-rate" oninput="recalcChallan()" required></td>
+    <td class="text-end fw-semibold c-amt">0.00</td>
+    <td><button type="button" class="btn btn-sm btn-link text-danger p-0" onclick="removeChallanRow(this)"><i class="bi bi-x-lg"></i></button></td>
+  `;
+  document.getElementById('challanItemsBody').appendChild(tr);
+  renumberChallanRows();
+}
+
+function removeChallanRow(btn) {
+  if (document.querySelectorAll('#challanItemsBody tr').length > 1) {
+    btn.closest('tr').remove();
+    renumberChallanRows();
+    recalcChallan();
+  }
+}
+
+function recalcChallan() {
+  let total = 0;
+  document.querySelectorAll('#challanItemsBody tr').forEach(tr => {
+    const q = parseFloat(tr.querySelector('.c-qty').value) || 0;
+    const r = parseFloat(tr.querySelector('.c-rate').value) || 0;
+    const amt = Math.round(q * r * 100) / 100;
+    tr.querySelector('.c-amt').textContent = amt.toFixed(2);
+    total += amt;
+  });
+  document.getElementById('challanGrand').textContent = total.toFixed(2);
+}
+
+recalcChallan();
+</script>
+{% endblock %}

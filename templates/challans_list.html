@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Challans{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h4 class="fw-bold mb-0"><i class="bi bi-truck text-primary me-2"></i>Challans</h4>
+    <small class="text-muted">{{ pagination.total if pagination else challans|length }} challan(s) · Total: <strong>₹ {{ fmt_inr(total_amount) }}</strong></small>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <form method="get" class="d-flex flex-wrap gap-2">
+      <input type="month" name="month" class="form-control form-control-sm" value="{{ month_filter }}" onchange="this.form.submit()">
+      <input type="text" name="q" class="form-control form-control-sm" style="width: 190px;" placeholder="Challan no / Customer…" value="{{ q }}">
+      <button type="submit" class="btn btn-sm btn-outline-primary">Filter</button>
+      {% if month_filter or q %}
+      <a href="{{ url_for('challans_list') }}" class="btn btn-sm btn-outline-secondary">Reset</a>
+      {% endif %}
+    </form>
+    <a href="{{ url_for('challan_form') }}" class="btn btn-sm btn-primary px-3 fw-semibold">
+      <i class="bi bi-plus-lg me-1"></i>New Challan
+    </a>
+  </div>
+</div>
+
+<div class="card border-0 shadow-sm">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th class="ps-3">Challan No.</th>
+          <th>Date</th>
+          <th>Customer Name</th>
+          <th class="text-center">Items</th>
+          <th class="text-end">Grand Total</th>
+          <th class="text-end pe-3">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in challans %}
+        <tr>
+          <td class="ps-3 fw-bold text-nowrap">
+            <a href="{{ url_for('challan_view', challan_id=c.id) }}" class="text-decoration-none">{{ c.challan_no or ('#' ~ c.id) }}</a>
+          </td>
+          <td class="text-nowrap text-muted">{{ c.challan_date.strftime('%d-%b-%Y') }}</td>
+          <td class="fw-semibold">{{ c.customer_name }}</td>
+          <td class="text-center">{{ c.items|length }}</td>
+          <td class="text-end fw-bold text-nowrap">₹ {{ fmt_inr(c.grand_total, 2) }}</td>
+          <td class="text-end pe-3 text-nowrap">
+            <a href="{{ url_for('challan_view', challan_id=c.id) }}" class="btn btn-sm btn-outline-primary">
+              <i class="bi bi-file-earmark-pdf me-1"></i>View / PDF
+            </a>
+            <a href="{{ url_for('challan_form', challan_id=c.id) }}" class="btn btn-sm btn-outline-secondary ms-1" title="Edit">
+              <i class="bi bi-pencil"></i>
+            </a>
+            <form method="post" action="{{ url_for('challan_delete', challan_id=c.id) }}" class="d-inline" onsubmit="return confirm('Delete challan {{ c.challan_no or ('#' ~ c.id) }}?');">
+              <button type="submit" class="btn btn-sm btn-outline-danger ms-1" title="Delete"><i class="bi bi-trash"></i></button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="6" class="text-center text-muted py-5">No challans yet. Click <strong>New Challan</strong> to create one.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% include "_pagination.html" %}
+{% endblock %}

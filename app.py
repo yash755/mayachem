@@ -824,6 +824,28 @@ class CashMemoItem(db.Model):
     amount = db.Column(db.Float, nullable=False, default=0.0)
 
 
+class Challan(db.Model):
+    """Independent Challan (Admin-only, no link to sales, stock, or ledgers)."""
+    id = db.Column(db.Integer, primary_key=True)
+    challan_no = db.Column(db.String(64), nullable=True)
+    challan_date = db.Column(db.Date, nullable=False)
+    customer_name = db.Column(db.String(200), nullable=False, default="")
+    company_name = db.Column(db.String(160), nullable=False, default="MAYA CHEMICALS")
+    mobile = db.Column(db.String(40), nullable=True, default="8506807392")
+    grand_total = db.Column(db.Float, nullable=False, default=0.0)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    items = db.relationship("ChallanItem", backref="challan", cascade="all, delete-orphan")
+
+
+class ChallanItem(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    challan_id = db.Column(db.Integer, db.ForeignKey("challan.id"), nullable=False)
+    particulars = db.Column(db.String(240), nullable=False)
+    quantity = db.Column(db.Float, nullable=False, default=0.0)
+    rate = db.Column(db.Float, nullable=False, default=0.0)
+    amount = db.Column(db.Float, nullable=False, default=0.0)
+
+
 class ProductWastage(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     product_id = db.Column(db.Integer, db.ForeignKey("product.id"), nullable=False)
@@ -7515,6 +7537,134 @@ def register_cli(app: Flask) -> None:
         db.session.commit()
         flash(f"Cash Memo {no} deleted.", "success")
         return redirect(url_for("cash_memos_list"))
+
+    # -------------------------------------------------------------------------
+    # Independent Challan Module (Admin-only, PDF + Print, no link to Sales)
+    # -------------------------------------------------------------------------
+    @app.route("/challans")
+    def challans_list():
+        month_filter = (request.args.get("month") or "").strip()
+        q = (request.args.get("q") or "").strip()
+        query = Challan.query
+        if month_filter:
+            try:
+                yr, mo = map(int, month_filter.split("-"))
+                m_start = date(yr, mo, 1)
+                m_end = date(yr + 1, 1, 1) if mo == 12 else date(yr, mo + 1, 1)
+                query = query.filter(Challan.challan_date >= m_start, Challan.challan_date < m_end)
+            except Exception:
+                pass
+        if q:
+            like = f"%{q}%"
+            query = query.filter(db.or_(Challan.challan_no.ilike(like), Challan.customer_name.ilike(like)))
+        challans = query.order_by(Challan.challan_date.desc(), Challan.id.desc()).all()
+        total_amount = round(sum((c.grand_total or 0.0) for c in challans), 2)
+        challans_page, pagination = paginate_items(challans)
+        return render_template(
+            "challans_list.html",
+            challans=challans_page,
+            pagination=pagination,
+            month_filter=month_filter,
+            q=q,
+            total_amount=total_amount,
+            fmt_inr=format_indian_number,
+        )
+
+    @app.route("/challans/new", methods=["GET", "POST"])
+    @app.route("/challans/<int:challan_id>/edit", methods=["GET", "POST"])
+    def challan_form(challan_id=None):
+        challan = Challan.query.get_or_404(challan_id) if challan_id else None
+        clients = Client.query.filter_by(is_active=True, is_client=True).order_by(Client.name.asc()).all()
+        products = Product.query.order_by(Product.name.asc()).all()
+        today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+
+        if request.method == "POST":
+            try:
+                challan_no = (request.form.get("challan_no") or "").strip()
+                challan_date = _parse_date(request.form.get("challan_date") or "")
+                customer_name = (request.form.get("customer_name") or "").strip()
+                company_name = (request.form.get("company_name") or "MAYA CHEMICALS").strip() or "MAYA CHEMICALS"
+                mobile = (request.form.get("mobile") or "8506807392").strip()
+                if not customer_name:
+                    raise ValueError("Customer Name is required.")
+
+                if challan_no:
+                    dup = Challan.query.filter(Challan.challan_no == challan_no)
+                    if challan:
+                        dup = dup.filter(Challan.id != challan.id)
+                    if dup.first():
+                        raise ValueError(f"Challan No. '{challan_no}' already exists.")
+
+                if not challan:
+                    challan = Challan(challan_no=challan_no or None, challan_date=challan_date)
+                    db.session.add(challan)
+                else:
+                    challan.challan_no = challan_no or None
+                    challan.challan_date = challan_date
+
+                challan.customer_name = customer_name
+                challan.company_name = company_name
+                challan.mobile = mobile
+
+                db.session.flush()
+                ChallanItem.query.filter_by(challan_id=challan.id).delete()
+
+                parts = request.form.getlist("item_particulars[]")
+                qtys = request.form.getlist("item_qty[]")
+                rates = request.form.getlist("item_rate[]")
+                grand = 0.0
+                added = 0
+                for i in range(len(parts)):
+                    p_txt = (parts[i] or "").strip()
+                    if not p_txt:
+                        continue
+                    q_val = _to_float(qtys[i] if i < len(qtys) else 0, 0.0)
+                    r_val = _to_float(rates[i] if i < len(rates) else 0, 0.0)
+                    amt = round(q_val * r_val, 2)
+                    grand += amt
+                    db.session.add(ChallanItem(
+                        challan_id=challan.id,
+                        particulars=p_txt,
+                        quantity=q_val,
+                        rate=r_val,
+                        amount=amt,
+                    ))
+                    added += 1
+
+                if added == 0:
+                    raise ValueError("Add at least one item.")
+
+                challan.grand_total = round(grand, 2)
+                db.session.commit()
+                flash(f"Challan {challan.challan_no or ('#' + str(challan.id))} saved.", "success")
+                return redirect(url_for("challan_view", challan_id=challan.id))
+            except Exception as exc:
+                db.session.rollback()
+                flash(f"Error saving challan: {exc}", "danger")
+
+        suggested_no = (challan.challan_no or "") if challan else ""
+        return render_template(
+            "challan_form.html",
+            challan=challan,
+            suggested_no=suggested_no,
+            today_str=today_ist.strftime("%Y-%m-%d"),
+            clients=clients,
+            products=products,
+        )
+
+    @app.route("/challans/<int:challan_id>")
+    def challan_view(challan_id):
+        challan = Challan.query.get_or_404(challan_id)
+        return render_template("challan_view.html", challan=challan, fmt_inr=format_indian_number)
+
+    @app.route("/challans/<int:challan_id>/delete", methods=["POST"])
+    def challan_delete(challan_id):
+        challan = Challan.query.get_or_404(challan_id)
+        no = challan.challan_no or f"#{challan.id}"
+        db.session.delete(challan)
+        db.session.commit()
+        flash(f"Challan {no} deleted.", "success")
+        return redirect(url_for("challans_list"))
 
 # -----------------------------------------------------------------------------
 # Run (local dev)
