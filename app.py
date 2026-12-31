@@ -1923,6 +1923,12 @@ def register_routes(app: Flask) -> None:
         
         salary_paid_map = {row[0]: row[1] for row in salary_paid_raw}
         total_salary_left = sum(max(0, emp.monthly_salary - salary_paid_map.get(emp.id, 0)) for emp in employees)
+
+        # Target Left also accounts for remaining unpaid salary this month
+        net_after_salary = round(current_net_pl - total_salary_left, 2)
+        target_kg_left = 0 if net_after_salary >= 0 else round(abs(net_after_salary) / effective_rate)
+        current_data["target_kg_left"] = target_kg_left
+        current_data["target_ton_left"] = round(target_kg_left / 1000.0, 2)
         
         # --------------------------------------------------
         # TARGET METRICS

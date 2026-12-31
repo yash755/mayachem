@@ -350,7 +350,7 @@
           Target Left / Sold
           <i class="bi bi-info-circle-fill ms-1" style="font-size: 0.7rem; cursor: help;"
              data-bs-toggle="tooltip"
-             data-bs-title="Additional tons needed to reach ₹0 Net P/L using past 2 months avg profit/kg (1 ton = 1,000 kg)"></i>
+             data-bs-title="Additional tons needed to cover Net P/L + Salary Left using past 2 months avg profit/kg (1 ton = 1,000 kg)"></i>
         </small>
         <h5 class="mb-0 {% if current_data.target_kg_left == 0 %}text-success{% else %}text-danger{% endif %}">
           {{ "%.2f"|format(current_data.target_ton_left) }} / {{ "%.2f"|format(current_data.qty_ton) }} ton
