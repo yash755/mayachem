@@ -494,11 +494,31 @@ class SmsIngestLog(db.Model):
     raw_sms = db.Column(db.Text, nullable=False, unique=True)
     sender = db.Column(db.String(50))
     received_at = db.Column(db.DateTime, default=datetime.utcnow)
-    target_table = db.Column(db.String(50)) # 'expense' or 'credit_card' or 'ignored'
+    target_table = db.Column(db.String(50)) # 'expense' or 'credit_card' or 'bank_transaction' or 'ignored'
     target_id = db.Column(db.Integer)
 
     def __repr__(self):
         return f"<SmsIngestLog {self.id}>"
+
+
+class BankTransaction(db.Model):
+    """Dedicated Bank Credit & Debit transaction ledger (populated via Android SMS or manual entry)."""
+    id = db.Column(db.Integer, primary_key=True)
+    txn_date = db.Column(db.Date, nullable=False)
+    txn_type = db.Column(db.String(16), nullable=False)  # 'Credit' or 'Debit'
+    amount = db.Column(db.Float, nullable=False, default=0.0)
+    account_last4 = db.Column(db.String(16), nullable=True)
+    bank_name = db.Column(db.String(100), nullable=True)
+    party_info = db.Column(db.String(255), nullable=True)
+    reference_no = db.Column(db.String(120), nullable=True)
+    avl_balance = db.Column(db.Float, nullable=True)
+    notes = db.Column(db.String(500), nullable=True)
+    raw_sms = db.Column(db.Text, nullable=True)
+    source = db.Column(db.String(20), nullable=False, default="sms")  # 'sms' or 'manual'
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<BankTransaction {self.txn_type} ₹{self.amount} {self.txn_date}>"
 
 
 class SaleItem(db.Model):
@@ -1538,7 +1558,7 @@ def register_routes(app: Flask) -> None:
     @app.before_request
     def _require_login():
         # allow login, static, sms ingest, and bearer-token-protected MCP endpoint without session cookie
-        open_endpoints = {"login", "invoices_login", "logout", "static", "api_sms_ingest", "mcp.mcp_endpoint"}
+        open_endpoints = {"login", "invoices_login", "logout", "static", "api_sms_ingest", "api_bank_sms_ingest", "mcp.mcp_endpoint"}
         if request.endpoint in open_endpoints:
             return
         # Admin logged in via existing /login has full access to everything
@@ -5562,7 +5582,7 @@ def register_routes(app: Flask) -> None:
         if amount_match:
             try:
                 amount = float(amount_match.group(1).replace(",", ""))
-            except:
+            except Exception:
                 pass
 
         is_credit_card = False
@@ -5617,6 +5637,118 @@ def register_routes(app: Flask) -> None:
             db.session.add(log)
             db.session.commit()
             return jsonify({"status": "created", "target_table": "expense", "id": e.id}), 201
+
+    @app.route("/api/bank-sms/ingest", methods=["POST"])
+    def api_bank_sms_ingest():
+        """Dedicated Bank Credit/Debit SMS ingest endpoint (for Android MacroDroid)."""
+        import re
+
+        expected_token = (os.environ.get("BANK_SMS_TOKEN") or "").strip()
+        if expected_token:
+            supplied = (request.headers.get("X-API-Key") or request.args.get("token") or "").strip()
+            if supplied != expected_token:
+                return jsonify({"error": "Unauthorized"}), 401
+
+        data = request.get_json(silent=True) or request.form or {}
+        raw_sms = (data.get("raw_sms") or "").strip()
+        sender = (data.get("sender") or "").strip()
+        if not raw_sms:
+            return jsonify({"error": "Missing raw_sms"}), 400
+
+        # Dedupe
+        existing = SmsIngestLog.query.filter_by(raw_sms=raw_sms).first()
+        if existing:
+            return jsonify({"status": "duplicate", "target_table": existing.target_table, "target_id": existing.target_id}), 200
+
+        lower_sms = raw_sms.lower()
+        amount_match = re.search(r'(?:rs\.?:?|inr)\s*([\d,]+\.?\d*)', lower_sms)
+        amount = 0.0
+        if amount_match:
+            try:
+                amount = float(amount_match.group(1).replace(",", ""))
+            except Exception:
+                pass
+
+        txn_date = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        date_match = re.search(r'(\d{2})[-/](\d{2})[-/](\d{4})', raw_sms)
+        if date_match:
+            try:
+                txn_date = date(int(date_match.group(3)), int(date_match.group(2)), int(date_match.group(1)))
+            except Exception:
+                pass
+
+        is_credit = any(k in lower_sms for k in ("credited", "received", "deposited"))
+        is_debit = any(k in lower_sms for k in ("debited", "withdrawn", "paid", "sent"))
+        txn_type = "Credit" if (is_credit and not is_debit) else "Debit"
+
+        acct_match = re.search(r'(?:a/c|acct|account)\s*(?:no\.?\s*)?[\*xX]*(\d{3,4})', raw_sms, re.IGNORECASE)
+        account_last4 = acct_match.group(1) if acct_match else ""
+
+        bal_match = re.search(r'avl\.?\s*bal(?:ance)?\s*(?:is\s*)?(?:rs\.?:?|inr)\s*([\d,]+\.?\d*)', lower_sms)
+        avl_balance = None
+        if bal_match:
+            try:
+                avl_balance = round(float(bal_match.group(1).replace(",", "")), 2)
+            except Exception:
+                avl_balance = None
+
+        utr_match = re.search(r'(?:utr|ref(?:erence)?(?:\s*no\.?)?)[\s:]+([A-Za-z0-9/_-]+)', raw_sms, re.IGNORECASE)
+        reference_no = utr_match.group(1).strip(".,") if utr_match else ""
+
+        party_info = ""
+        by_match = re.search(r'\bby\s+(.+?)(?=\s+(?:utr|avl\.?\s*bal|not\s+you|$))', raw_sms, re.IGNORECASE)
+        if by_match:
+            party_info = by_match.group(1).strip(" .,-")
+        else:
+            fvg_match = re.search(r'fvg[:\s]+(.+?)(?=\s+(?:avl\.?\s*bal|not\s+you|$))', raw_sms, re.IGNORECASE)
+            if fvg_match:
+                party_info = fvg_match.group(1).strip(" .,-")
+
+        bank_name = sender.upper() if sender else ""
+        if "union bank" in lower_sms:
+            bank_name = "Union Bank of India"
+        elif "hdfc" in lower_sms:
+            bank_name = "HDFC Bank"
+        elif "icici" in lower_sms:
+            bank_name = "ICICI Bank"
+        elif "sbi" in lower_sms or "state bank" in lower_sms:
+            bank_name = "SBI"
+        elif "axis" in lower_sms:
+            bank_name = "Axis Bank"
+
+        bt = BankTransaction(
+            txn_date=txn_date,
+            txn_type=txn_type,
+            amount=round(amount, 2),
+            account_last4=account_last4 or None,
+            bank_name=bank_name or None,
+            party_info=party_info[:255] if party_info else None,
+            reference_no=reference_no[:120] if reference_no else None,
+            avl_balance=avl_balance,
+            raw_sms=raw_sms,
+            source="sms",
+        )
+        db.session.add(bt)
+        db.session.flush()
+
+        if avl_balance is not None:
+            _set_app_setting("bank_balance", str(avl_balance))
+        else:
+            cur_bal = _to_float(_get_app_setting("bank_balance", "0"), 0.0)
+            new_bal = round(cur_bal + amount if txn_type == "Credit" else cur_bal - amount, 2)
+            _set_app_setting("bank_balance", str(new_bal))
+
+        log = SmsIngestLog(raw_sms=raw_sms, sender=sender, target_table="bank_transaction", target_id=bt.id)
+        db.session.add(log)
+        db.session.commit()
+        return jsonify({
+            "status": "created",
+            "target_table": "bank_transaction",
+            "id": bt.id,
+            "txn_type": txn_type,
+            "amount": bt.amount,
+            "avl_balance": avl_balance,
+        }), 201
 
 
     @app.route("/credit-card-expenses")
@@ -7665,6 +7797,102 @@ def register_cli(app: Flask) -> None:
         db.session.commit()
         flash(f"Challan {no} deleted.", "success")
         return redirect(url_for("challans_list"))
+
+    # -------------------------------------------------------------------------
+    # Bank Transactions Ledger (Credit & Debit from Android SMS / Manual)
+    # -------------------------------------------------------------------------
+    @app.route("/bank-transactions")
+    def bank_transactions_list():
+        month_filter = (request.args.get("month") or "").strip()
+        type_filter = (request.args.get("type") or "").strip()
+        q = (request.args.get("q") or "").strip()
+
+        query = BankTransaction.query
+        if month_filter:
+            try:
+                yr, mo = map(int, month_filter.split("-"))
+                m_start = date(yr, mo, 1)
+                m_end = date(yr + 1, 1, 1) if mo == 12 else date(yr, mo + 1, 1)
+                query = query.filter(BankTransaction.txn_date >= m_start, BankTransaction.txn_date < m_end)
+            except Exception:
+                pass
+        if type_filter in ("Credit", "Debit"):
+            query = query.filter(BankTransaction.txn_type == type_filter)
+        if q:
+            like = f"%{q}%"
+            query = query.filter(
+                db.or_(
+                    BankTransaction.party_info.ilike(like),
+                    BankTransaction.reference_no.ilike(like),
+                    BankTransaction.notes.ilike(like),
+                    BankTransaction.raw_sms.ilike(like),
+                )
+            )
+
+        txns = query.order_by(BankTransaction.txn_date.desc(), BankTransaction.id.desc()).all()
+        total_credit = round(sum((t.amount or 0.0) for t in txns if t.txn_type == "Credit"), 2)
+        total_debit = round(sum((t.amount or 0.0) for t in txns if t.txn_type == "Debit"), 2)
+        net_flow = round(total_credit - total_debit, 2)
+        current_bank_balance = _to_float(_get_app_setting("bank_balance", "0"), 0.0)
+
+        txns_page, pagination = paginate_items(txns)
+        today_str = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
+        return render_template(
+            "bank_transactions.html",
+            txns=txns_page,
+            pagination=pagination,
+            month_filter=month_filter,
+            type_filter=type_filter,
+            q=q,
+            total_credit=total_credit,
+            total_debit=total_debit,
+            net_flow=net_flow,
+            current_bank_balance=current_bank_balance,
+            today_str=today_str,
+            fmt_inr=format_indian_number,
+        )
+
+    @app.route("/bank-transactions/add", methods=["POST"])
+    def bank_transactions_add():
+        try:
+            txn_date = _parse_date(request.form.get("txn_date") or "")
+            txn_type = "Credit" if (request.form.get("txn_type") or "") == "Credit" else "Debit"
+            amount = _to_float(request.form.get("amount"), 0.0)
+            if amount <= 0:
+                raise ValueError("Amount must be greater than 0.")
+            party_info = (request.form.get("party_info") or "").strip()[:255]
+            reference_no = (request.form.get("reference_no") or "").strip()[:120]
+            notes = (request.form.get("notes") or "").strip()[:500]
+            cur_bal = _to_float(_get_app_setting("bank_balance", "0"), 0.0)
+            new_bal = round(cur_bal + amount if txn_type == "Credit" else cur_bal - amount, 2)
+
+            bt = BankTransaction(
+                txn_date=txn_date,
+                txn_type=txn_type,
+                amount=round(amount, 2),
+                bank_name="Union Bank of India",
+                party_info=party_info or None,
+                reference_no=reference_no or None,
+                avl_balance=new_bal,
+                notes=notes or None,
+                source="manual",
+            )
+            db.session.add(bt)
+            _set_app_setting("bank_balance", str(new_bal))
+            db.session.commit()
+            flash(f"Bank {txn_type} of ₹{amount:.2f} added. Bank balance updated to ₹{new_bal:.2f}.", "success")
+        except Exception as exc:
+            db.session.rollback()
+            flash(f"Error: {exc}", "danger")
+        return redirect(url_for("bank_transactions_list"))
+
+    @app.route("/bank-transactions/<int:txn_id>/delete", methods=["POST"])
+    def bank_transactions_delete(txn_id):
+        bt = BankTransaction.query.get_or_404(txn_id)
+        db.session.delete(bt)
+        db.session.commit()
+        flash("Bank transaction deleted.", "info")
+        return redirect(url_for("bank_transactions_list"))
 
 # -----------------------------------------------------------------------------
 # Run (local dev)

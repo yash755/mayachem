@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+{% block title %}Bank Transactions{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h4 class="fw-bold mb-0"><i class="bi bi-bank text-primary me-2"></i>Bank Transactions</h4>
+    <small class="text-muted">Auto-synced from Bank SMS (Union Bank, etc.) &amp; manual entries</small>
+  </div>
+  <button type="button" class="btn btn-sm btn-primary px-3 fw-semibold" data-bs-toggle="modal" data-bs-target="#addBankTxnModal">
+    <i class="bi bi-plus-lg me-1"></i>Add Manual Entry
+  </button>
+</div>
+
+<!-- Summary KPI Cards -->
+<div class="row g-3 mb-3">
+  <div class="col-6 col-md-3">
+    <div class="card border-0 shadow-sm rounded-3 h-100" style="border-top: 4px solid #0d6efd !important;">
+      <div class="card-body py-3">
+        <small class="text-muted d-block">Current Bank Balance</small>
+        <h4 class="fw-bold mb-0 text-primary">₹ {{ fmt_inr(current_bank_balance) }}</h4>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card border-0 shadow-sm rounded-3 h-100" style="border-top: 4px solid #198754 !important;">
+      <div class="card-body py-3">
+        <small class="text-muted d-block">Total Credited</small>
+        <h4 class="fw-bold mb-0 text-success">+₹ {{ fmt_inr(total_credit) }}</h4>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card border-0 shadow-sm rounded-3 h-100" style="border-top: 4px solid #dc3545 !important;">
+      <div class="card-body py-3">
+        <small class="text-muted d-block">Total Debited</small>
+        <h4 class="fw-bold mb-0 text-danger">-₹ {{ fmt_inr(total_debit) }}</h4>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card border-0 shadow-sm rounded-3 h-100" style="border-top: 4px solid #6c757d !important;">
+      <div class="card-body py-3">
+        <small class="text-muted d-block">Net Flow (Filtered)</small>
+        <h4 class="fw-bold mb-0 {{ 'text-success' if net_flow >= 0 else 'text-danger' }}">
+          {{ '+' if net_flow >= 0 else '' }}₹ {{ fmt_inr(net_flow) }}
+        </h4>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Filter Bar -->
+<div class="card border-0 shadow-sm p-2 mb-3">
+  <form method="get" class="d-flex flex-wrap gap-2 align-items-center">
+    <input type="month" name="month" class="form-control form-control-sm" style="width: 160px;" value="{{ month_filter }}" onchange="this.form.submit()">
+    <select name="type" class="form-select form-select-sm" style="width: 130px;" onchange="this.form.submit()">
+      <option value="">All Types</option>
+      <option value="Credit" {% if type_filter == 'Credit' %}selected{% endif %}>Credit (+)</option>
+      <option value="Debit" {% if type_filter == 'Debit' %}selected{% endif %}>Debit (−)</option>
+    </select>
+    <input type="text" name="q" class="form-control form-control-sm" style="width: 220px;" placeholder="Search party, UTR, SMS…" value="{{ q }}">
+    <button type="submit" class="btn btn-sm btn-outline-primary">Filter</button>
+    {% if month_filter or type_filter or q %}
+    <a href="{{ url_for('bank_transactions_list') }}" class="btn btn-sm btn-outline-secondary">Reset</a>
+    {% endif %}
+  </form>
+</div>
+
+<!-- Table -->
+<div class="card border-0 shadow-sm">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr>
+          <th class="ps-3">Date</th>
+          <th>Type</th>
+          <th>Party / Details</th>
+          <th>UTR / Ref</th>
+          <th class="text-end">Amount</th>
+          <th class="text-end">Avl. Balance</th>
+          <th class="text-end pe-3">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in txns %}
+        <tr>
+          <td class="ps-3 text-nowrap text-muted small">
+            {{ t.txn_date.strftime('%d-%b-%Y') }}
+            {% if t.account_last4 %}<div style="font-size:0.72rem;">A/c *{{ t.account_last4 }}</div>{% endif %}
+          </td>
+          <td>
+            {% if t.txn_type == 'Credit' %}
+              <span class="badge bg-success-subtle text-success border border-success-subtle">Credit</span>
+            {% else %}
+              <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Debit</span>
+            {% endif %}
+            {% if t.source == 'sms' %}<span class="badge bg-light text-muted border ms-1" style="font-size:0.68rem;">SMS</span>{% endif %}
+          </td>
+          <td>
+            <div class="fw-semibold">{{ t.party_info or t.notes or '—' }}</div>
+            {% if t.raw_sms %}
+            <details class="small text-muted mt-1">
+              <summary style="cursor:pointer; font-size:0.74rem;">View SMS</summary>
+              <div class="p-2 bg-light rounded mt-1" style="font-size:0.75rem; white-space:pre-wrap;">{{ t.raw_sms }}</div>
+            </details>
+            {% endif %}
+          </td>
+          <td class="small text-muted text-nowrap">{{ t.reference_no or '—' }}</td>
+          <td class="text-end fw-bold text-nowrap {{ 'text-success' if t.txn_type == 'Credit' else 'text-danger' }}">
+            {{ '+' if t.txn_type == 'Credit' else '−' }}₹ {{ fmt_inr(t.amount) }}
+          </td>
+          <td class="text-end text-nowrap text-muted small">
+            {% if t.avl_balance is not none %}₹ {{ fmt_inr(t.avl_balance) }}{% else %}—{% endif %}
+          </td>
+          <td class="text-end pe-3 text-nowrap">
+            <form method="post" action="{{ url_for('bank_transactions_delete', txn_id=t.id) }}" class="d-inline" onsubmit="return confirm('Delete this bank transaction?');">
+              <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="7" class="text-center text-muted py-5">No bank transactions recorded yet.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% include "_pagination.html" %}
+
+<!-- Add Manual Bank Transaction Modal -->
+<div class="modal fade" id="addBankTxnModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="post" action="{{ url_for('bank_transactions_add') }}">
+        <div class="modal-header bg-primary text-white border-0">
+          <h5 class="modal-title fw-bold"><i class="bi bi-bank me-2"></i>Add Bank Transaction</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body p-4">
+          <div class="row g-2 mb-3">
+            <div class="col-6">
+              <label class="form-label small fw-semibold">Type *</label>
+              <select name="txn_type" class="form-select form-select-sm" required>
+                <option value="Credit">Credit (+)</option>
+                <option value="Debit">Debit (−)</option>
+              </select>
+            </div>
+            <div class="col-6">
+              <label class="form-label small fw-semibold">Date *</label>
+              <input type="date" name="txn_date" class="form-control form-control-sm" value="{{ today_str }}" required>
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Amount (₹) *</label>
+            <input type="number" step="0.01" min="0.01" name="amount" class="form-control" required>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Party / Details</label>
+            <input type="text" name="party_info" class="form-control form-control-sm" placeholder="e.g. NEFT / Party Name">
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">UTR / Reference No.</label>
+            <input type="text" name="reference_no" class="form-control form-control-sm">
+          </div>
+          <div class="mb-0">
+            <label class="form-label small fw-semibold">Notes</label>
+            <input type="text" name="notes" class="form-control form-control-sm">
+          </div>
+        </div>
+        <div class="modal-footer border-0 pt-0 p-4">
+          <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary px-4 fw-bold">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
