@@ -5,23 +5,85 @@
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <div>
     <h4 class="fw-bold mb-0">GST Tax Invoices</h4>
-    <small class="text-muted">{{ invoices|length }} invoice(s) · Total: <strong>₹ {{ fmt_inr(total_amount) }}</strong></small>
+    <small class="text-muted">{{ pagination.total if pagination else invoices|length }} invoice(s) · Active Total: <strong>₹ {{ fmt_inr(total_amount) }}</strong></small>
   </div>
-  <div class="d-flex flex-wrap gap-2">
-    <form method="get" class="d-flex flex-wrap gap-2">
-      <input type="month" name="month" class="form-control form-control-sm" value="{{ month_filter }}" onchange="this.form.submit()">
-      <input type="text" name="q" class="form-control form-control-sm" style="width: 190px;" placeholder="Invoice no / Buyer / e-Way..." value="{{ q }}">
-      <button type="submit" class="btn btn-sm btn-outline-primary">Filter</button>
-      {% if month_filter or q %}
+  {% if is_admin %}
+  <button type="button" class="btn btn-sm btn-outline-dark" data-bs-toggle="modal" data-bs-target="#invoiceSettingsModal">
+    <i class="bi bi-gear me-1"></i>Company &amp; CA Settings
+  </button>
+  {% endif %}
+</div>
+
+<!-- Filters Card -->
+<div class="card border-0 shadow-sm p-3 mb-3">
+  <form method="get" class="row g-2 align-items-end">
+    <div class="col-6 col-md-2">
+      <label class="form-label small text-muted mb-1">Month</label>
+      <input type="month" name="month" class="form-control form-control-sm" value="{{ month_filter }}">
+    </div>
+    <div class="col-6 col-md-2">
+      <label class="form-label small text-muted mb-1">From Date</label>
+      <input type="date" name="from_date" class="form-control form-control-sm" value="{{ from_date }}">
+    </div>
+    <div class="col-6 col-md-2">
+      <label class="form-label small text-muted mb-1">To Date</label>
+      <input type="date" name="to_date" class="form-control form-control-sm" value="{{ to_date }}">
+    </div>
+    <div class="col-6 col-md-3">
+      <label class="form-label small text-muted mb-1">Buyer / Party</label>
+      <select name="buyer" class="form-select form-select-sm">
+        <option value="">All Buyers</option>
+        {% for b in buyer_choices %}
+        <option value="{{ b }}" {% if buyer_filter == b %}selected{% endif %}>{{ b }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-6 col-md-3">
+      <label class="form-label small text-muted mb-1">Product</label>
+      <select name="product" class="form-select form-select-sm">
+        <option value="">All Products</option>
+        {% for p in product_choices %}
+        <option value="{{ p }}" {% if product_filter == p %}selected{% endif %}>{{ p }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-6 col-md-2">
+      <label class="form-label small text-muted mb-1">Status</label>
+      <select name="status" class="form-select form-select-sm">
+        <option value="">All</option>
+        <option value="active" {% if status_filter == 'active' %}selected{% endif %}>Active</option>
+        <option value="cancelled" {% if status_filter == 'cancelled' %}selected{% endif %}>Cancelled</option>
+      </select>
+    </div>
+    <div class="col-6 col-md-2">
+      <label class="form-label small text-muted mb-1">Tax Type</label>
+      <select name="tax_type" class="form-select form-select-sm">
+        <option value="">All</option>
+        <option value="cgst_sgst" {% if tax_type_filter == 'cgst_sgst' %}selected{% endif %}>CGST + SGST</option>
+        <option value="igst" {% if tax_type_filter == 'igst' %}selected{% endif %}>IGST</option>
+      </select>
+    </div>
+    {% if is_admin %}
+    <div class="col-6 col-md-2">
+      <label class="form-label small text-muted mb-1">Sale Copy</label>
+      <select name="sale_sync" class="form-select form-select-sm">
+        <option value="">All</option>
+        <option value="copied" {% if sale_sync_filter == 'copied' %}selected{% endif %}>Copied to Sale</option>
+        <option value="not_copied" {% if sale_sync_filter == 'not_copied' %}selected{% endif %}>Not Copied</option>
+      </select>
+    </div>
+    {% endif %}
+    <div class="col-12 col-md-3">
+      <label class="form-label small text-muted mb-1">Search</label>
+      <input type="text" name="q" class="form-control form-control-sm" placeholder="Invoice no / Buyer / GSTIN / e-Way…" value="{{ q }}">
+    </div>
+    <div class="col-12 col-md-auto d-flex gap-2">
+      <button type="submit" class="btn btn-sm btn-primary px-3">Apply</button>
+      {% if month_filter or from_date or to_date or buyer_filter or status_filter or tax_type_filter or product_filter or sale_sync_filter or q %}
       <a href="{{ url_for('invoices_list') }}" class="btn btn-sm btn-outline-secondary">Reset</a>
       {% endif %}
-    </form>
-    {% if is_admin %}
-    <button type="button" class="btn btn-sm btn-outline-dark" data-bs-toggle="modal" data-bs-target="#invoiceSettingsModal">
-      <i class="bi bi-gear me-1"></i>Company &amp; CA Settings
-    </button>
-    {% endif %}
-  </div>
+    </div>
+  </form>
 </div>
 
 <div class="card border-0 shadow-sm">

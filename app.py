@@ -6990,9 +6990,18 @@ def register_cli(app: Flask) -> None:
     @app.route("/invoices")
     def invoices_list():
         month_filter = (request.args.get("month") or "").strip()
+        from_date = (request.args.get("from_date") or "").strip()
+        to_date = (request.args.get("to_date") or "").strip()
+        buyer_filter = (request.args.get("buyer") or "").strip()
+        status_filter = (request.args.get("status") or "").strip()
+        tax_type_filter = (request.args.get("tax_type") or "").strip()
+        product_filter = (request.args.get("product") or "").strip()
+        sale_sync_filter = (request.args.get("sale_sync") or "").strip()
         q = (request.args.get("q") or "").strip()
+        is_admin = bool(session.get("user"))
+
         query = TaxInvoice.query
-        if month_filter:
+        if month_filter and not (from_date or to_date):
             try:
                 yr, mo = map(int, month_filter.split("-"))
                 m_start = date(yr, mo, 1)
@@ -7000,16 +7009,43 @@ def register_cli(app: Flask) -> None:
                 query = query.filter(TaxInvoice.invoice_date >= m_start, TaxInvoice.invoice_date < m_end)
             except Exception:
                 pass
+        if from_date:
+            try:
+                query = query.filter(TaxInvoice.invoice_date >= _parse_date(from_date))
+            except Exception:
+                pass
+        if to_date:
+            try:
+                query = query.filter(TaxInvoice.invoice_date <= _parse_date(to_date))
+            except Exception:
+                pass
+        if buyer_filter:
+            query = query.filter(TaxInvoice.buyer_name == buyer_filter)
+        if status_filter == "active":
+            query = query.filter(TaxInvoice.is_cancelled == False)
+        elif status_filter == "cancelled":
+            query = query.filter(TaxInvoice.is_cancelled == True)
+        if tax_type_filter in ("cgst_sgst", "igst"):
+            query = query.filter(TaxInvoice.tax_type == tax_type_filter)
+        if product_filter:
+            query = query.filter(TaxInvoice.items.any(TaxInvoiceItem.description == product_filter))
+        if is_admin:
+            if sale_sync_filter == "copied":
+                query = query.filter(TaxInvoice.linked_sale_id.isnot(None))
+            elif sale_sync_filter == "not_copied":
+                query = query.filter(TaxInvoice.linked_sale_id.is_(None), TaxInvoice.is_cancelled == False)
         if q:
             like = f"%{q}%"
             query = query.filter(
                 db.or_(
                     TaxInvoice.invoice_no.ilike(like),
                     TaxInvoice.buyer_name.ilike(like),
+                    TaxInvoice.buyer_gstin.ilike(like),
                     TaxInvoice.consignee_name.ilike(like),
                     TaxInvoice.eway_bill_no.ilike(like),
                 )
             )
+
         invoices = query.order_by(TaxInvoice.invoice_date.desc(), TaxInvoice.id.desc()).all()
         # Auto-clean any stale linked_sale_id where the Sale was already deleted
         linked_ids = [i.linked_sale_id for i in invoices if i.linked_sale_id]
@@ -7024,15 +7060,34 @@ def register_cli(app: Flask) -> None:
                 db.session.commit()
         total_amount = round(sum((i.grand_total or 0.0) for i in invoices if not i.is_cancelled), 2)
         invoices_page, pagination = paginate_items(invoices)
+
+        buyer_choices = sorted({
+            r[0] for r in db.session.query(TaxInvoice.buyer_name).distinct().all()
+            if r[0] and r[0] != "CANCELLED"
+        }, key=str.lower)
+        product_choices = sorted({
+            r[0] for r in db.session.query(TaxInvoiceItem.description).distinct().all()
+            if r[0]
+        }, key=str.lower)
+
         return render_template(
             "invoices_list.html",
             invoices=invoices_page,
             pagination=pagination,
             month_filter=month_filter,
+            from_date=from_date,
+            to_date=to_date,
+            buyer_filter=buyer_filter,
+            status_filter=status_filter,
+            tax_type_filter=tax_type_filter,
+            product_filter=product_filter,
+            sale_sync_filter=sale_sync_filter,
             q=q,
+            buyer_choices=buyer_choices,
+            product_choices=product_choices,
             total_amount=total_amount,
             fmt_inr=format_indian_number,
-            is_admin=bool(session.get("user")),
+            is_admin=is_admin,
             profile=_get_invoice_profile(),
             admin_pw_set=bool(_get_app_setting("auth_admin_password", "")),
             ca_pw_set=bool(_get_app_setting("auth_ca_password", "")),
