@@ -3256,6 +3256,19 @@ def register_routes(app: Flask) -> None:
                 flash(f"Error: {exc}", "danger")
 
         linked_cash_memo = CashMemo.query.filter_by(linked_sale_id=sale.id).first() if sale else None
+        product_batches_by_id = {}
+        for p in hcl_products:
+            batches = [
+                {"rate": round(b.rate or 0.0, 2), "qty": round(b.quantity_kg or 0.0, 2)}
+                for b in sorted(p.batches, key=lambda x: (x.rate or 0.0))
+                if (b.quantity_kg or 0.0) > 0
+            ]
+            product_batches_by_id[str(p.id)] = {
+                "physical": round(p.current_stock_kg or 0.0, 2),
+                "white": round(p.white_stock_kg or 0.0, 2),
+                "valuation_rate": round(p.valuation_rate or 0.0, 2),
+                "batches": batches,
+            }
         return render_template(
             "sales_form.html",
             sale=sale,
@@ -3263,6 +3276,7 @@ def register_routes(app: Flask) -> None:
             clients=clients,
             bottle_types=bottle_types,
             hcl_products=hcl_products,
+            product_batches_by_id=product_batches_by_id,
             sale_type=sale.sale_type if sale else "bill",
         )
 

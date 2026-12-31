@@ -135,6 +135,7 @@
                       </option>
                       {% endfor %}
                     </select>
+                    <div class="sale-batch-info mt-1"></div>
                   </td>
                   <td data-label="Qty"><input name="quantity[]" class="form-control"
                       value="{{ '%.2f'|format(item.quantity_kg) }}" required></td>
@@ -167,6 +168,7 @@
                       <option value="{{ p.id }}">{{ p.name }}</option>
                       {% endfor %}
                     </select>
+                    <div class="sale-batch-info mt-1"></div>
                   </td>
                   <td data-label="Qty"><input name="quantity[]" class="form-control" required></td>
                   <td data-label="Unit">
@@ -418,26 +420,133 @@
 
 <script src="{{ url_for('static', filename='sales.js') }}"></script>
 <script>
+const SALE_PRODUCT_BATCHES = {{ product_batches_by_id|tojson }};
+
+function renderSaleRowBatchInfo(tr) {
+  const prodSel = tr.querySelector('select[name="product_id[]"]');
+  if (!prodSel) return;
+  let box = tr.querySelector('.sale-batch-info');
+  if (!box) {
+    box = document.createElement('div');
+    box.className = 'sale-batch-info mt-1';
+    prodSel.parentNode.appendChild(box);
+  }
+  const info = SALE_PRODUCT_BATCHES[String(prodSel.value || '')];
+  if (!info) {
+    box.innerHTML = '';
+    return;
+  }
+  const costInput = tr.querySelector('input[name="cost_rate[]"]');
+  const sellInput = tr.querySelector('input[name="sell_rate[]"]');
+  const curCost = parseFloat(costInput ? costInput.value : '');
+  const curSell = parseFloat(sellInput ? sellInput.value : '');
+
+  let html = `<div class="text-muted" style="font-size:0.74rem;">Stock: <strong>${info.physical} kg</strong> (White: ${info.white} kg)`;
+  if (!isNaN(curCost) && curCost > 0 && !isNaN(curSell) && curSell > 0) {
+    const diff = curSell - curCost;
+    const cls = diff >= 0 ? 'text-success' : 'text-danger';
+    html += ` · <span class="${cls} fw-semibold">Margin: ${diff >= 0 ? '+' : ''}₹${diff.toFixed(2)}/kg</span>`;
+  }
+  html += `</div>`;
+
+  if (info.batches && info.batches.length) {
+    html += `<div class="d-flex flex-wrap gap-1 mt-1">`;
+    info.batches.forEach(b => {
+      const active = (!isNaN(curCost) && Math.abs(curCost - b.rate) < 0.005);
+      html += `<button type="button" class="btn btn-sm py-0 px-2 ${active ? 'btn-primary' : 'btn-outline-secondary'}" style="font-size:0.72rem;" ` +
+              `onclick="selectSaleBatchCost(this, ${b.rate})">₹${b.rate}/kg (${b.qty} kg)</button>`;
+    });
+    html += `</div>`;
+  }
+  box.innerHTML = html;
+}
+
+function selectSaleBatchCost(btn, rate) {
+  const tr = btn.closest('tr');
+  const costInput = tr.querySelector('input[name="cost_rate[]"]');
+  if (costInput) {
+    costInput.value = rate;
+    costInput.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  renderSaleRowBatchInfo(tr);
+}
+
 document.addEventListener('DOMContentLoaded', function() {
   const clientSelect = document.getElementById('client_id');
   const isBlackCheck = document.getElementById('is_black_checkbox');
   const saleTypeSelect = document.getElementById('sale_type');
+  const billBody = document.getElementById('items-body-bill');
+  const addRowBillBtn = document.getElementById('add-row-bill');
+
+  function applyBlackGstIfChecked() {
+    if (isBlackCheck && isBlackCheck.checked) {
+      document.querySelectorAll('.gst-percent-select').forEach(sel => {
+        if (sel.value !== '0') {
+          sel.value = '0';
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      });
+    }
+  }
 
   if (clientSelect && isBlackCheck) {
     clientSelect.addEventListener('change', function() {
       const opt = this.options[this.selectedIndex];
       if (opt && opt.dataset && typeof opt.dataset.isBlack !== 'undefined') {
         isBlackCheck.checked = (opt.dataset.isBlack === '1');
+        applyBlackGstIfChecked();
       }
     });
+  }
+
+  if (isBlackCheck) {
+    isBlackCheck.addEventListener('change', applyBlackGstIfChecked);
   }
 
   if (saleTypeSelect && isBlackCheck) {
     saleTypeSelect.addEventListener('change', function() {
       if (this.value === 'black_bill') {
         isBlackCheck.checked = true;
+        applyBlackGstIfChecked();
       }
     });
+  }
+
+  if (addRowBillBtn) {
+    addRowBillBtn.addEventListener('click', function() {
+      setTimeout(() => {
+        applyBlackGstIfChecked();
+        if (billBody) {
+          billBody.querySelectorAll('tr.item-row').forEach(renderSaleRowBatchInfo);
+        }
+      }, 20);
+    });
+  }
+
+  if (billBody) {
+    billBody.addEventListener('change', function(e) {
+      if (e.target && e.target.name === 'product_id[]') {
+        const tr = e.target.closest('tr');
+        const info = SALE_PRODUCT_BATCHES[String(e.target.value || '')];
+        const costInput = tr.querySelector('input[name="cost_rate[]"]');
+        if (info && costInput && !costInput.value) {
+          if (info.batches && info.batches.length) {
+            costInput.value = info.batches[0].rate;
+            costInput.dispatchEvent(new Event('input', { bubbles: true }));
+          } else if (info.valuation_rate) {
+            costInput.value = info.valuation_rate;
+            costInput.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        }
+        renderSaleRowBatchInfo(tr);
+      }
+    });
+    billBody.addEventListener('input', function(e) {
+      if (e.target && (e.target.name === 'cost_rate[]' || e.target.name === 'sell_rate[]')) {
+        renderSaleRowBatchInfo(e.target.closest('tr'));
+      }
+    });
+    billBody.querySelectorAll('tr.item-row').forEach(renderSaleRowBatchInfo);
   }
 });
 </script>
