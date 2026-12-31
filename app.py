@@ -5329,10 +5329,9 @@ def register_routes(app: Flask) -> None:
         selected_month = (request.args.get("month") or "").strip()
 
         base_q = (
-            db.session.query(SaleItem, Sale, Product, Client)
+            db.session.query(SaleItem, Sale, Product)
             .join(Sale, SaleItem.sale_id == Sale.id)
             .join(Product, SaleItem.product_id == Product.id)
-            .outerjoin(Client, Sale.client_id == Client.id)
             .filter(func.lower(Product.name).contains("water"))
         )
 
@@ -5355,16 +5354,16 @@ def register_routes(app: Flask) -> None:
         items = []
         total_qty = 0.0
         total_profit = 0.0
-        for si, sale, prod, client in rows_raw:
-            qty = float(si.qty_kg or 0)
-            profit = float(si.selling_total or 0)
-            rate = float(si.selling_rate or 0)
+        for si, sale, prod in rows_raw:
+            qty = float(si.quantity_kg or 0)
+            rate = float(si.selling_rate_per_kg or 0)
+            profit = qty * rate
             total_qty += qty
             total_profit += profit
             items.append({
                 "sale_id": sale.id,
                 "date": sale.date,
-                "client_name": client.name if client else "Unknown",
+                "client_name": sale.client_name or "Unknown",
                 "product_name": prod.name,
                 "qty_kg": round(qty, 2),
                 "rate": round(rate, 2),
