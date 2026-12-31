@@ -5565,10 +5565,16 @@ def register_routes(app: Flask) -> None:
         if not raw_sms:
             return jsonify({"error": "Missing raw_sms"}), 400
 
-        # Dedupe
+        # Dedupe (auto-clean orphaned log if the BankTransaction was already deleted)
         existing = SmsIngestLog.query.filter_by(raw_sms=raw_sms).first()
         if existing:
-            return jsonify({"status": "duplicate", "target_table": existing.target_table, "target_id": existing.target_id}), 200
+            if existing.target_table == "bank_transaction" and existing.target_id:
+                if not BankTransaction.query.get(existing.target_id):
+                    db.session.delete(existing)
+                    db.session.flush()
+                    existing = None
+            if existing:
+                return jsonify({"status": "duplicate", "target_table": existing.target_table, "target_id": existing.target_id}), 200
 
         lower_sms = raw_sms.lower()
         if "payment of rs" in lower_sms and "received" in lower_sms and "credit card" in lower_sms:
@@ -5655,10 +5661,16 @@ def register_routes(app: Flask) -> None:
         if not raw_sms:
             return jsonify({"error": "Missing raw_sms"}), 400
 
-        # Dedupe
+        # Dedupe (auto-clean orphaned log if the BankTransaction was already deleted)
         existing = SmsIngestLog.query.filter_by(raw_sms=raw_sms).first()
         if existing:
-            return jsonify({"status": "duplicate", "target_table": existing.target_table, "target_id": existing.target_id}), 200
+            if existing.target_table == "bank_transaction" and existing.target_id:
+                if not BankTransaction.query.get(existing.target_id):
+                    db.session.delete(existing)
+                    db.session.flush()
+                    existing = None
+            if existing:
+                return jsonify({"status": "duplicate", "target_table": existing.target_table, "target_id": existing.target_id}), 200
 
         lower_sms = raw_sms.lower()
         amount_match = re.search(r'(?:rs\.?:?|inr)\s*([\d,]+\.?\d*)', lower_sms)
@@ -7889,9 +7901,27 @@ def register_cli(app: Flask) -> None:
     @app.route("/bank-transactions/<int:txn_id>/delete", methods=["POST"])
     def bank_transactions_delete(txn_id):
         bt = BankTransaction.query.get_or_404(txn_id)
+        del_type = bt.txn_type
+        del_amt = bt.amount or 0.0
+
+        # Remove linked SmsIngestLog so the SMS can be re-ingested if needed
+        SmsIngestLog.query.filter_by(target_table="bank_transaction", target_id=bt.id).delete()
         db.session.delete(bt)
+        db.session.flush()
+
+        # Re-update Bank Balance from latest remaining transaction, or reverse deleted amount
+        latest = BankTransaction.query.filter(BankTransaction.avl_balance.isnot(None)).order_by(
+            BankTransaction.txn_date.desc(), BankTransaction.id.desc()
+        ).first()
+        if latest and latest.avl_balance is not None:
+            new_bal = round(latest.avl_balance, 2)
+        else:
+            cur_bal = _to_float(_get_app_setting("bank_balance", "0"), 0.0)
+            new_bal = round(cur_bal - del_amt if del_type == "Credit" else cur_bal + del_amt, 2)
+        _set_app_setting("bank_balance", str(new_bal))
+
         db.session.commit()
-        flash("Bank transaction deleted.", "info")
+        flash(f"Bank transaction deleted. Bank balance updated to ₹{new_bal:.2f}.", "info")
         return redirect(url_for("bank_transactions_list"))
 
 # -----------------------------------------------------------------------------
