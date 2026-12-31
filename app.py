@@ -239,6 +239,12 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
                 db.session.commit()
         except Exception:
             db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE cash_memo ADD COLUMN linked_sale_id INTEGER;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
         
         # Seed ExpenseCategory if empty
         if ExpenseCategory.query.count() == 0:
@@ -804,6 +810,7 @@ class CashMemo(db.Model):
     company_name = db.Column(db.String(160), nullable=False, default="MAYA CHEMICALS")
     mobile = db.Column(db.String(40), nullable=True, default="8506807392")
     grand_total = db.Column(db.Float, nullable=False, default=0.0)
+    linked_sale_id = db.Column(db.Integer, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     items = db.relationship("CashMemoItem", backref="memo", cascade="all, delete-orphan")
 
@@ -3203,13 +3210,15 @@ def register_routes(app: Flask) -> None:
                 sale.grand_total = round(grand_total, 2)
 
                 created_memo = None
-                if request.form.get("create_cash_memo") == "on":
+                existing_linked_memo = CashMemo.query.filter_by(linked_sale_id=sale.id).first() if sale.id else None
+                if request.form.get("create_cash_memo") == "on" and not existing_linked_memo:
                     created_memo = CashMemo(
                         memo_no=None,
                         memo_date=sale.date,
                         customer_name=sale.client_name,
                         company_name="MAYA CHEMICALS",
                         mobile="8506807392",
+                        linked_sale_id=sale.id,
                     )
                     db.session.add(created_memo)
                     db.session.flush()
@@ -3246,9 +3255,11 @@ def register_routes(app: Flask) -> None:
                 db.session.rollback()
                 flash(f"Error: {exc}", "danger")
 
+        linked_cash_memo = CashMemo.query.filter_by(linked_sale_id=sale.id).first() if sale else None
         return render_template(
             "sales_form.html",
             sale=sale,
+            linked_cash_memo=linked_cash_memo,
             clients=clients,
             bottle_types=bottle_types,
             hcl_products=hcl_products,
@@ -3282,9 +3293,15 @@ def register_routes(app: Flask) -> None:
         clients = Client.query.filter_by(is_active=True).order_by(Client.name).all()
 
         sales_page, pagination = paginate_items(sales)
+        sale_ids_page = [s.id for s in sales_page]
+        sale_cash_memos = {}
+        if sale_ids_page:
+            for cm in CashMemo.query.filter(CashMemo.linked_sale_id.in_(sale_ids_page)).all():
+                sale_cash_memos[cm.linked_sale_id] = cm.id
         return render_template(
             "sales_list.html",
             rows=sales_page,
+            sale_cash_memos=sale_cash_memos,
             pagination=pagination,
             q_list=q_list,
             clients=clients,

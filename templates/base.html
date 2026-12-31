@@ -33,11 +33,15 @@
           <li class="nav-item">
             <a class="nav-link" href="{{ url_for('products_list') }}"><i class="bi bi-box-seam me-1"></i> Products</a>
           </li>
-          <li class="nav-item">
-            <a class="nav-link" href="{{ url_for('invoices_list') }}"><i class="bi bi-file-earmark-text me-1"></i> Tax Invoices</a>
-          </li>
-          <li class="nav-item">
-            <a class="nav-link" href="{{ url_for('cash_memos_list') }}"><i class="bi bi-receipt-cutoff me-1"></i> Cash Memos</a>
+          <!-- Tax Invoice & Cash Memo -->
+          <li class="nav-item dropdown">
+            <a class="nav-link dropdown-toggle" href="#" id="invoiceDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+              <i class="bi bi-file-earmark-text me-1"></i> Tax Invoice
+            </a>
+            <ul class="dropdown-menu dropdown-menu-dark shadow" aria-labelledby="invoiceDropdown">
+              <li><a class="dropdown-item py-2" href="{{ url_for('invoices_list') }}"><i class="bi bi-file-earmark-text me-2 text-warning"></i> Tax Invoices</a></li>
+              <li><a class="dropdown-item py-2" href="{{ url_for('cash_memos_list') }}"><i class="bi bi-receipt-cutoff me-2 text-info"></i> Cash Memos</a></li>
+            </ul>
           </li>
           <li class="nav-item">
             <a class="nav-link" href="{{ url_for('cash_ledger') }}"><i class="bi bi-cash-stack me-1"></i> Cash Ledger</a>
