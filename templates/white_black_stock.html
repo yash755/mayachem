@@ -121,7 +121,8 @@
           <th class="text-end text-primary">White Closing</th>
           <th class="text-end text-dark">Black Sale (-)</th>
           <th class="text-end" style="color: #d9480f;">Post-Black Closing</th>
-          <th class="text-end pe-3 text-muted" title="Actual physical stock at end of month (includes prior months' black sales & wastage)">Actual Physical</th>
+          <th class="text-end text-muted" title="Actual physical stock at end of month (includes prior months' black sales & wastage)">Actual Physical</th>
+          <th class="text-end pe-3 text-danger" title="White Closing minus Actual Physical">Deficit</th>
         </tr>
       </thead>
       <tbody>
@@ -165,16 +166,20 @@
           <td class="text-end fw-bold text-nowrap" style="color: #d9480f;">
             {{ "%.1f"|format(r.post_black_closing) }} kg
           </td>
-          <td class="text-end pe-3 text-muted text-nowrap">
+          <td class="text-end text-muted text-nowrap">
             {{ "%.1f"|format(r.physical_closing) }} kg
             {% if r.wastage > 0 %}
             <div style="font-size: 0.7rem;" class="text-warning-emphasis">Wastage: -{{ "%.1f"|format(r.wastage) }}</div>
             {% endif %}
           </td>
+          {% set deficit = r.white_closing - r.physical_closing %}
+          <td class="text-end pe-3 fw-bold text-nowrap {{ 'text-danger' if deficit > 0.05 else ('text-success' if deficit < -0.05 else 'text-muted') }}">
+            {{ "%.1f"|format(deficit) }} kg
+          </td>
         </tr>
         {% else %}
         <tr>
-          <td colspan="9" class="text-center py-5 text-muted">No products defined yet.</td>
+          <td colspan="10" class="text-center py-5 text-muted">No products defined yet.</td>
         </tr>
         {% endfor %}
         {% if rows %}
@@ -187,7 +192,9 @@
           <td class="text-end text-primary">{{ "%.1f"|format(totals.white_closing) }} kg</td>
           <td class="text-end text-dark">-{{ "%.1f"|format(totals.black_sales) }} kg</td>
           <td class="text-end" style="color: #d9480f;">{{ "%.1f"|format(totals.post_black_closing) }} kg</td>
-          <td class="text-end pe-3 text-muted">{{ "%.1f"|format(totals.physical_closing) }} kg</td>
+          <td class="text-end text-muted">{{ "%.1f"|format(totals.physical_closing) }} kg</td>
+          {% set total_deficit = totals.white_closing - totals.physical_closing %}
+          <td class="text-end pe-3 {{ 'text-danger' if total_deficit > 0.05 else ('text-success' if total_deficit < -0.05 else 'text-muted') }}">{{ "%.1f"|format(total_deficit) }} kg</td>
         </tr>
         {% endif %}
       </tbody>
