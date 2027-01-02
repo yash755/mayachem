@@ -30,6 +30,7 @@
           <th class="ps-3">Memo No.</th>
           <th>Date</th>
           <th>Customer Name</th>
+          <th class="text-center">Status</th>
           <th class="text-center">Items</th>
           <th class="text-end">Grand Total</th>
           <th class="text-end pe-3">Actions</th>
@@ -43,9 +44,21 @@
           </td>
           <td class="text-nowrap text-muted">{{ m.memo_date.strftime('%d-%b-%Y') }}</td>
           <td class="fw-semibold">{{ m.customer_name }}</td>
+          <td class="text-center text-nowrap">
+            {% if m.is_settled %}
+              <span class="badge bg-success-subtle text-success border"><i class="bi bi-check2-all me-1"></i>Settled</span>
+            {% else %}
+              <span class="badge bg-warning text-dark"><i class="bi bi-hourglass-split me-1"></i>Open</span>
+            {% endif %}
+          </td>
           <td class="text-center">{{ m.items|length }}</td>
           <td class="text-end fw-bold text-nowrap">₹ {{ fmt_inr(m.grand_total, 2) }}</td>
           <td class="text-end pe-3 text-nowrap">
+            <form method="post" action="{{ url_for('cash_memo_toggle_settled', memo_id=m.id) }}" class="d-inline">
+              <button type="submit" class="btn btn-sm {% if m.is_settled %}btn-outline-warning{% else %}btn-outline-success{% endif %} me-1" title="{% if m.is_settled %}Reopen Cash Memo{% else %}Mark Settled / Close{% endif %}">
+                <i class="bi {% if m.is_settled %}bi-arrow-counterclockwise{% else %}bi-check2-circle{% endif %} me-1"></i>{% if m.is_settled %}Reopen{% else %}Settle{% endif %}
+              </button>
+            </form>
             <a href="{{ url_for('cash_memo_view', memo_id=m.id) }}" class="btn btn-sm btn-outline-primary">
               <i class="bi bi-file-earmark-pdf me-1"></i>View / PDF
             </a>
@@ -59,7 +72,7 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="6" class="text-center text-muted py-5">No cash memos yet. Click <strong>New Cash Memo</strong> to create one.</td>
+          <td colspan="7" class="text-center text-muted py-5">No cash memos yet. Click <strong>New Cash Memo</strong> to create one.</td>
         </tr>
         {% endfor %}
       </tbody>

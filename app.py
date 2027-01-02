@@ -190,6 +190,12 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
         except Exception:
             db.session.rollback()
 
+        try:
+            db.session.execute(text("ALTER TABLE cash_memo ADD COLUMN is_settled BOOLEAN DEFAULT 0 NOT NULL;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
         # Sync any Sale whose stored grand_total is stale compared to its SaleItems
         try:
             fixed_sales = 0
@@ -867,6 +873,7 @@ class CashMemo(db.Model):
     mobile = db.Column(db.String(40), nullable=True, default="8506807392")
     grand_total = db.Column(db.Float, nullable=False, default=0.0)
     linked_sale_id = db.Column(db.Integer, nullable=True)
+    is_settled = db.Column(db.Boolean, default=False, nullable=False, server_default='0')
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     items = db.relationship("CashMemoItem", backref="memo", cascade="all, delete-orphan")
 
@@ -3540,28 +3547,45 @@ def register_routes(app: Flask) -> None:
                 sale.grand_total = round(grand_total, 2)
 
                 created_memo = None
+                appended_memo = None
                 existing_linked_memo = CashMemo.query.filter_by(linked_sale_id=sale.id).first() if sale.id else None
                 target_memo = None
-                if existing_linked_memo:
+                replace_items = False
+                if existing_linked_memo and not existing_linked_memo.is_settled:
                     target_memo = existing_linked_memo
                     target_memo.memo_date = sale.date
                     target_memo.customer_name = sale.client_name
-                    CashMemoItem.query.filter_by(memo_id=target_memo.id).delete()
-                elif request.form.get("create_cash_memo") == "on":
-                    created_memo = CashMemo(
-                        memo_no=None,
-                        memo_date=sale.date,
-                        customer_name=sale.client_name,
-                        company_name="MAYA CHEMICALS",
-                        mobile="8506807392",
-                        linked_sale_id=sale.id,
+                    replace_items = True
+                elif request.form.get("create_cash_memo") == "on" and not existing_linked_memo:
+                    open_memo = (
+                        CashMemo.query.filter_by(customer_name=sale.client_name, is_settled=False)
+                        .order_by(CashMemo.id.desc())
+                        .first()
                     )
-                    db.session.add(created_memo)
-                    db.session.flush()
-                    target_memo = created_memo
+                    if open_memo:
+                        target_memo = open_memo
+                        target_memo.memo_date = sale.date
+                        appended_memo = open_memo
+                    else:
+                        created_memo = CashMemo(
+                            memo_no=None,
+                            memo_date=sale.date,
+                            customer_name=sale.client_name,
+                            company_name="MAYA CHEMICALS",
+                            mobile="8506807392",
+                            linked_sale_id=sale.id,
+                            is_settled=False,
+                        )
+                        db.session.add(created_memo)
+                        db.session.flush()
+                        target_memo = created_memo
 
                 if target_memo:
-                    memo_grand = 0.0
+                    if replace_items:
+                        CashMemoItem.query.filter_by(memo_id=target_memo.id).delete()
+                        memo_grand = 0.0
+                    else:
+                        memo_grand = float(target_memo.grand_total or 0.0) if appended_memo else 0.0
                     for sit in sale.items:
                         if sit.product:
                             part_name = sit.product.name
@@ -3594,8 +3618,10 @@ def register_routes(app: Flask) -> None:
 
                 # -----------------------------
                 commit_or_rollback()
-                if created_memo:
-                    flash(f"Sale saved and Cash Memo #{created_memo.id} created!", "success")
+                if appended_memo:
+                    flash(f"Sale saved and appended to Open Cash Memo #{appended_memo.id}!", "success")
+                elif created_memo:
+                    flash(f"Sale saved and new Cash Memo #{created_memo.id} created!", "success")
                 else:
                     flash("Saved successfully", "success")
                 return redirect(url_for("sales_list"))
@@ -8526,6 +8552,15 @@ def register_cli(app: Flask) -> None:
         db.session.commit()
         flash(f"Cash Memo {no} deleted.", "success")
         return redirect(url_for("cash_memos_list"))
+
+    @app.route("/cash-memos/<int:memo_id>/toggle-settled", methods=["POST"])
+    def cash_memo_toggle_settled(memo_id):
+        memo = CashMemo.query.get_or_404(memo_id)
+        memo.is_settled = not bool(memo.is_settled)
+        db.session.commit()
+        status_lbl = "Settled (Closed)" if memo.is_settled else "Open (Running)"
+        flash(f"Cash Memo {memo.memo_no or ('#' + str(memo.id))} marked as {status_lbl}.", "success")
+        return redirect(request.referrer or url_for("cash_memos_list"))
 
     # -------------------------------------------------------------------------
     # Independent Challan Module (Admin-only, PDF + Print, no link to Sales)

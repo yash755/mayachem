@@ -115,6 +115,11 @@
     <i class="bi bi-arrow-left me-1"></i>All Cash Memos
   </a>
   <div class="d-flex flex-wrap gap-2">
+    <form method="post" action="{{ url_for('cash_memo_toggle_settled', memo_id=memo.id) }}" class="d-inline">
+      <button type="submit" class="btn btn-sm {% if memo.is_settled %}btn-outline-warning{% else %}btn-outline-success{% endif %}">
+        <i class="bi {% if memo.is_settled %}bi-arrow-counterclockwise{% else %}bi-check2-circle{% endif %} me-1"></i>{% if memo.is_settled %}Reopen Memo{% else %}Mark Settled{% endif %}
+      </button>
+    </form>
     <button type="button" class="btn btn-sm btn-primary" onclick="window.print()">
       <i class="bi bi-printer me-1"></i>Print
     </button>
