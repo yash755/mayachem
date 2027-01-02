@@ -115,7 +115,7 @@
             <input type="text" class="form-control" name="notes" placeholder="e.g. factory tea, auto fare, wage">
           </div>
           <div class="mb-3 form-check form-switch add-to-expense-group">
-            <input type="checkbox" class="form-check-input" id="addToExpenseDesk" name="add_to_expense" checked>
+            <input type="checkbox" class="form-check-input" id="addToExpenseDesk" name="add_to_expense">
             <label class="form-check-label fw-semibold text-dark" for="addToExpenseDesk">Also add to Expenses</label>
             <div class="form-text small text-muted">Auto-marked as Paid/Given in Expenses.</div>
           </div>
@@ -204,7 +204,7 @@
               <input type="text" class="form-control" name="notes" placeholder="e.g. factory tea, auto fare, wage">
             </div>
             <div class="mb-3 form-check form-switch add-to-expense-group">
-              <input type="checkbox" class="form-check-input" id="addToExpenseMob" name="add_to_expense" checked>
+              <input type="checkbox" class="form-check-input" id="addToExpenseMob" name="add_to_expense">
               <label class="form-check-label fw-semibold text-dark" for="addToExpenseMob">Also add to Expenses</label>
               <div class="form-text small text-muted">Auto-marked as Paid/Given in Expenses.</div>
             </div>
@@ -669,7 +669,7 @@ $(document).ready(function() {
       hint.text('Pending: ₹' + amt + ' — lower the amount above for a partial payment.').show();
     } else {
       amountInput.removeAttr('max');
-      addExpGroup.show().find('input[type="checkbox"]').prop('checked', true);
+      addExpGroup.show().find('input[type="checkbox"]').prop('checked', false);
       hint.hide().text('');
     }
   });

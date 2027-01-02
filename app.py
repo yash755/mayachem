@@ -3303,7 +3303,13 @@ def register_routes(app: Flask) -> None:
 
                 created_memo = None
                 existing_linked_memo = CashMemo.query.filter_by(linked_sale_id=sale.id).first() if sale.id else None
-                if request.form.get("create_cash_memo") == "on" and not existing_linked_memo:
+                target_memo = None
+                if existing_linked_memo:
+                    target_memo = existing_linked_memo
+                    target_memo.memo_date = sale.date
+                    target_memo.customer_name = sale.client_name
+                    CashMemoItem.query.filter_by(memo_id=target_memo.id).delete()
+                elif request.form.get("create_cash_memo") == "on":
                     created_memo = CashMemo(
                         memo_no=None,
                         memo_date=sale.date,
@@ -3314,6 +3320,9 @@ def register_routes(app: Flask) -> None:
                     )
                     db.session.add(created_memo)
                     db.session.flush()
+                    target_memo = created_memo
+
+                if target_memo:
                     memo_grand = 0.0
                     for sit in sale.items:
                         if sit.product:
@@ -3327,13 +3336,23 @@ def register_routes(app: Flask) -> None:
                         amt_v = round(q_v * r_v, 2)
                         memo_grand += amt_v
                         db.session.add(CashMemoItem(
-                            memo_id=created_memo.id,
+                            memo_id=target_memo.id,
                             particulars=part_name,
                             quantity=q_v,
                             rate=r_v,
                             amount=amt_v,
                         ))
-                    created_memo.grand_total = round(memo_grand, 2)
+                    misc_v = round(float(sale.misc_amount or 0.0), 2)
+                    if misc_v > 0:
+                        memo_grand += misc_v
+                        db.session.add(CashMemoItem(
+                            memo_id=target_memo.id,
+                            particulars="Misc / Extra Charges",
+                            quantity=1.0,
+                            rate=misc_v,
+                            amount=misc_v,
+                        ))
+                    target_memo.grand_total = round(memo_grand, 2)
 
                 # -----------------------------
                 commit_or_rollback()
