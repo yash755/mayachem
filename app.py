@@ -3682,6 +3682,7 @@ def register_routes(app: Flask) -> None:
             hcl_products=hcl_products,
             product_batches_by_id=product_batches_by_id,
             sale_type=sale.sale_type if sale else "bill",
+            today_str=datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d"),
         )
 
     
@@ -4022,7 +4023,8 @@ def register_routes(app: Flask) -> None:
             "purchase_form.html",
             clients=clients,
             products=products,
-            purchase=None
+            purchase=None,
+            today_str=datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d"),
         )
 
     @app.route("/purchase/<int:purchase_id>/edit", methods=["GET", "POST"])
@@ -4141,7 +4143,8 @@ def register_routes(app: Flask) -> None:
             "purchase_form.html",
             purchase=purchase,
             clients=clients,
-            products=products
+            products=products,
+            today_str=datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d"),
         )
 
 
