@@ -1,0 +1,238 @@
+{% extends "base.html" %}
+{% block title %}Ledger Account — {{ name }}{% endblock %}
+
+{% block content %}
+<style>
+  .tally-sheet {
+    background: #fff;
+    width: 200mm;
+    margin: 0 auto;
+    padding: 10mm 12mm;
+    font-family: Arial, Helvetica, sans-serif;
+    color: #000;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+    font-size: 12.5px;
+    line-height: 1.35;
+  }
+  .tally-seller {
+    text-align: center;
+    margin-bottom: 10px;
+  }
+  .tally-seller .seller-name {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+  }
+  .tally-seller .seller-addr {
+    white-space: pre-line;
+    font-size: 12px;
+  }
+  .tally-seller .seller-contact {
+    display: inline-block;
+    font-size: 12px;
+    border-bottom: 1px solid #000;
+    padding-bottom: 1px;
+    margin-top: 2px;
+  }
+  .tally-party {
+    text-align: center;
+    margin-bottom: 10px;
+  }
+  .tally-party .party-name {
+    font-size: 14.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+  .tally-party .party-sub {
+    font-size: 12px;
+  }
+  .tally-party .party-addr {
+    white-space: pre-line;
+    font-size: 12px;
+    margin-top: 2px;
+  }
+  .tally-period {
+    text-align: center;
+    font-size: 12px;
+    margin-top: 10px;
+    margin-bottom: 4px;
+  }
+  .tally-page-no {
+    text-align: right;
+    font-size: 11px;
+    margin-bottom: 2px;
+  }
+  .tally-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  .tally-table thead th {
+    border-top: 1px solid #000;
+    border-bottom: 1px solid #000;
+    padding: 4px 6px;
+    font-weight: 400;
+    text-align: left;
+  }
+  .tally-table thead th.num {
+    text-align: right;
+  }
+  .tally-table tbody td {
+    padding: 3px 6px;
+    vertical-align: top;
+  }
+  .tally-table tbody td.num {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .tally-table .sub-row td.num {
+    border-top: 1px solid #000;
+    padding-top: 5px;
+  }
+  .tally-table .grand-row td.num {
+    border-top: 1px solid #000;
+    border-bottom: 3px double #000;
+    font-weight: 700;
+    padding: 4px 6px;
+  }
+
+  @media print {
+    @page { size: A4 portrait; margin: 8mm; }
+    nav.navbar, .d-print-none { display: none !important; }
+    body { background: #fff !important; }
+    .container { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
+    .tally-sheet { box-shadow: none !important; width: 100% !important; padding: 0 !important; }
+  }
+</style>
+
+<!-- Action Bar -->
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 d-print-none">
+  <a href="{{ url_for('party_ledger', party_type=party_type, name=raw_name, multi='1' if is_multi else None) }}" class="btn btn-sm btn-outline-secondary">
+    <i class="bi bi-arrow-left me-1"></i>Back to Ledger
+  </a>
+  <form method="get" class="d-flex flex-wrap align-items-center gap-2">
+    {% if is_multi %}<input type="hidden" name="multi" value="1">{% endif %}
+    <label class="small text-muted mb-0">From</label>
+    <input type="date" name="from_date" class="form-control form-control-sm" style="width: auto;" value="{{ from_date.strftime('%Y-%m-%d') }}" required>
+    <label class="small text-muted mb-0">To</label>
+    <input type="date" name="to_date" class="form-control form-control-sm" style="width: auto;" value="{{ to_date.strftime('%Y-%m-%d') }}" required>
+    <button type="submit" class="btn btn-sm btn-outline-primary">Update</button>
+  </form>
+  <div class="d-flex flex-wrap gap-2">
+    <button type="button" class="btn btn-sm btn-primary" onclick="window.print()">
+      <i class="bi bi-printer me-1"></i>Print
+    </button>
+    <button type="button" class="btn btn-sm btn-success" id="downloadLedgerPdfBtn" onclick="downloadLedgerPdf()">
+      <i class="bi bi-file-earmark-pdf me-1"></i>Download PDF
+    </button>
+  </div>
+</div>
+
+<!-- Printable / PDF Tally Ledger Sheet -->
+<div id="ledgerPdfRoot" class="tally-sheet">
+  <div class="tally-seller">
+    <div class="seller-name">{{ (profile.company_name or 'MAYA CHEMICALS')|upper }}</div>
+    {% if profile.address %}
+    <div class="seller-addr">{{ profile.address }}</div>
+    {% endif %}
+    {% if profile.contact %}
+    <div class="seller-contact">Contact : {{ profile.contact }}</div>
+    {% endif %}
+  </div>
+
+  <div class="tally-party">
+    <div class="party-name">{{ name }}</div>
+    <div class="party-sub">Ledger Account</div>
+    {% if party_address %}
+    <div class="party-addr">{{ party_address }}</div>
+    {% endif %}
+  </div>
+
+  <div class="tally-period">
+    {{ from_date.strftime('%-d-%b-%y') }} to {{ to_date.strftime('%-d-%b-%y') }}
+  </div>
+
+  <div class="tally-page-no">Page 1</div>
+
+  <table class="tally-table">
+    <thead>
+      <tr>
+        <th style="width: 13%;">Date</th>
+        <th style="width: 39%;">Particulars</th>
+        <th style="width: 13%;">Vch Type</th>
+        <th style="width: 11%; text-align: right;">Vch No.</th>
+        <th class="num" style="width: 12%;">Debit</th>
+        <th class="num" style="width: 12%;">Credit</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td style="white-space: nowrap;">{{ r.date.strftime('%-d-%b-%y') if r.date else '' }}</td>
+        <td>
+          <span style="display: inline-block; width: 22px;">{{ r.drcr }}</span>
+          <strong>{{ r.particulars }}</strong>
+        </td>
+        <td>{{ r.vch_type }}</td>
+        <td style="text-align: right;">{{ r.vch_no }}</td>
+        <td class="num">{{ fmt_inr(r.debit, 2) if r.debit else '' }}</td>
+        <td class="num">{{ fmt_inr(r.credit, 2) if r.credit else '' }}</td>
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="6" style="text-align: center; padding: 18px 0; color: #555;">No transactions found in this date range.</td>
+      </tr>
+      {% endfor %}
+
+      {% if rows %}
+      <tr class="sub-row">
+        <td colspan="4"></td>
+        <td class="num">{{ fmt_inr(total_debit, 2) }}</td>
+        <td class="num">{{ fmt_inr(total_credit, 2) }}</td>
+      </tr>
+      <tr>
+        <td></td>
+        <td>
+          <span style="display: inline-block; width: 22px;">{{ closing_side }}</span>
+          <strong>Closing Balance</strong>
+        </td>
+        <td colspan="2"></td>
+        <td class="num">{{ fmt_inr(closing_amount, 2) if closing_side == 'Cr' else '' }}</td>
+        <td class="num">{{ fmt_inr(closing_amount, 2) if closing_side == 'Dr' else '' }}</td>
+      </tr>
+      <tr class="grand-row">
+        <td colspan="4"></td>
+        <td class="num">{{ fmt_inr(balanced_total, 2) }}</td>
+        <td class="num">{{ fmt_inr(balanced_total, 2) }}</td>
+      </tr>
+      {% endif %}
+    </tbody>
+  </table>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+<script>
+function downloadLedgerPdf() {
+  const btn = document.getElementById('downloadLedgerPdfBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<i class="bi bi-hourglass-split me-1"></i>Generating PDF…';
+  const el = document.getElementById('ledgerPdfRoot');
+  const safeName = 'Ledger_{{ name }}_{{ from_date.strftime("%Y%m%d") }}_{{ to_date.strftime("%Y%m%d") }}'.replace(/[^A-Za-z0-9_-]/g, '_') + '.pdf';
+  const opt = {
+    margin: 8,
+    filename: safeName,
+    image: { type: 'jpeg', quality: 0.98 },
+    html2canvas: { scale: 2, useCORS: true },
+    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+  };
+  html2pdf().set(opt).from(el).save().then(() => {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="bi bi-file-earmark-pdf me-1"></i>Download PDF';
+  }).catch(() => {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="bi bi-file-earmark-pdf me-1"></i>Download PDF';
+    window.print();
+  });
+}
+</script>
+{% endblock %}

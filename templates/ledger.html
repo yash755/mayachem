@@ -68,6 +68,9 @@
             <i class="bi bi-wallet2"></i> <span class="d-none d-sm-inline">Bulk Payment</span>
         </a>
         {% endif %}
+        <button type="button" class="btn btn-outline-dark" data-bs-toggle="modal" data-bs-target="#exportLedgerModal">
+            <i class="bi bi-file-earmark-pdf"></i> <span class="d-none d-sm-inline">Export Ledger</span>
+        </button>
         <button class="btn btn-outline-primary" onclick="window.print()">
             <i class="bi bi-printer"></i> <span class="d-none d-sm-inline">Print</span>
         </button>
@@ -256,5 +259,52 @@
     </div>
     {% endfor %}
 </div>
+
+<!-- Export Ledger Date Range Modal -->
+<div class="modal fade d-print-none" id="exportLedgerModal" tabindex="-1" aria-labelledby="exportLedgerModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <form method="get" action="{{ url_for('party_ledger_export', party_type=party_type|lower, name=request.view_args.name) }}">
+                {% if is_multi %}<input type="hidden" name="multi" value="1">{% endif %}
+                <div class="modal-header bg-dark text-white border-0">
+                    <h5 class="modal-title fw-bold" id="exportLedgerModalTitle">
+                        <i class="bi bi-file-earmark-pdf me-2"></i>Export Ledger Account
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <p class="small text-muted mb-3">Select the date range for <strong>{{ name }}</strong> to preview and download as PDF.</p>
+                    <div class="row g-3">
+                        <div class="col-sm-6">
+                            <label class="form-label fw-semibold small">From Date</label>
+                            <input type="date" name="from_date" id="exportLedgerFrom" class="form-control" required>
+                        </div>
+                        <div class="col-sm-6">
+                            <label class="form-label fw-semibold small">To Date</label>
+                            <input type="date" name="to_date" id="exportLedgerTo" class="form-control" required>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 bg-light">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary fw-semibold">
+                        <i class="bi bi-eye me-1"></i>Preview &amp; Export
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const now = new Date();
+    const fyStart = (now.getMonth() + 1) >= 4 ? now.getFullYear() : now.getFullYear() - 1;
+    const fromEl = document.getElementById('exportLedgerFrom');
+    const toEl = document.getElementById('exportLedgerTo');
+    if (fromEl && !fromEl.value) fromEl.value = fyStart + '-04-01';
+    if (toEl && !toEl.value) toEl.value = (fyStart + 1) + '-03-31';
+});
+</script>
 
 {% endblock %}

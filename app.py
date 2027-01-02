@@ -2890,6 +2890,192 @@ def register_routes(app: Flask) -> None:
             month_filter=month_filter
         )
 
+    @app.route("/ledger/<party_type>/<path:name>/export")
+    def party_ledger_export(party_type, name):
+        party_type = (party_type or "client").lower()
+        today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        fy_start_year = today_ist.year if today_ist.month >= 4 else today_ist.year - 1
+        default_from = date(fy_start_year, 4, 1)
+        default_to = date(fy_start_year + 1, 3, 31)
+
+        from_str = (request.args.get("from_date") or "").strip()
+        to_str = (request.args.get("to_date") or "").strip()
+        try:
+            from_date = datetime.strptime(from_str, "%Y-%m-%d").date() if from_str else default_from
+        except ValueError:
+            from_date = default_from
+        try:
+            to_date = datetime.strptime(to_str, "%Y-%m-%d").date() if to_str else default_to
+        except ValueError:
+            to_date = default_to
+
+        is_multi = request.args.get("multi") == "1"
+        names = [n.strip() for n in name.split(",")] if is_multi else [name]
+        display_name = " + ".join(names) if is_multi else name
+
+        client_obj = Client.query.filter_by(name=names[0]).first()
+        profile = _get_invoice_profile()
+
+        # Pre-map linked TaxInvoice numbers by sale_id
+        inv_no_by_sale = {}
+        try:
+            for ti in TaxInvoice.query.filter(TaxInvoice.linked_sale_id.isnot(None)).all():
+                if not ti.is_cancelled:
+                    inv_no_by_sale[ti.linked_sale_id] = ti.invoice_no
+        except Exception:
+            pass
+
+        raw_txs = []
+        opening_debit = 0.0
+        opening_credit = 0.0
+
+        for n in names:
+            c_rec = Client.query.filter_by(name=n).first()
+            ob = float(c_rec.opening_balance or 0.0) if c_rec else 0.0
+            if ob > 0:
+                opening_debit += ob
+            elif ob < 0:
+                opening_credit += abs(ob)
+
+            if party_type == "client":
+                for s in Sale.query.filter_by(client_name=n).all():
+                    amt = round(float(s.total_amount() or 0.0), 2)
+                    gsts = sorted({round(float(it.gst_percent or 0.0), 2) for it in s.items if float(it.gst_percent or 0.0) > 0})
+                    if len(gsts) == 1:
+                        g_str = f"{int(gsts[0])}" if gsts[0] == int(gsts[0]) else f"{gsts[0]}"
+                        part_lbl = f"SALE {g_str}%"
+                    else:
+                        part_lbl = "SALE"
+                    raw_txs.append({
+                        "date": s.date,
+                        "drcr": "Cr",
+                        "particulars": part_lbl,
+                        "vch_type": "Sales",
+                        "vch_no": inv_no_by_sale.get(s.id, str(s.id)),
+                        "debit": amt,
+                        "credit": 0.0,
+                        "sort_id": s.id,
+                    })
+                    for p in s.payments:
+                        if p.collection_id:
+                            continue
+                        raw_txs.append({
+                            "date": p.date,
+                            "drcr": "Dr",
+                            "particulars": "Union Bank of India C/A",
+                            "vch_type": "Receipt",
+                            "vch_no": str(p.id),
+                            "debit": 0.0,
+                            "credit": round(float(p.amount or 0.0), 2),
+                            "sort_id": p.id,
+                        })
+                if c_rec:
+                    for col in ClientCollection.query.filter_by(client_id=c_rec.id).all():
+                        raw_txs.append({
+                            "date": col.date,
+                            "drcr": "Dr",
+                            "particulars": "Union Bank of India C/A",
+                            "vch_type": "Receipt",
+                            "vch_no": str(col.id),
+                            "debit": 0.0,
+                            "credit": round(float(col.amount or 0.0), 2),
+                            "sort_id": col.id,
+                        })
+            else:
+                for p in Purchase.query.filter_by(vendor_name=n).all():
+                    amt = round(float(p.total_amount() or 0.0), 2)
+                    raw_txs.append({
+                        "date": p.date,
+                        "drcr": "Dr",
+                        "particulars": "PURCHASE",
+                        "vch_type": "Purchase",
+                        "vch_no": str(p.id),
+                        "debit": 0.0,
+                        "credit": amt,
+                        "sort_id": p.id,
+                    })
+                    for pp in p.payments:
+                        if getattr(pp, "collection_id", None):
+                            continue
+                        raw_txs.append({
+                            "date": pp.date,
+                            "drcr": "Cr",
+                            "particulars": "Union Bank of India C/A",
+                            "vch_type": "Payment",
+                            "vch_no": str(pp.id),
+                            "debit": round(float(pp.amount or 0.0), 2),
+                            "credit": 0.0,
+                            "sort_id": pp.id,
+                        })
+                for vc in VendorCollection.query.filter_by(vendor_name=n).all():
+                    raw_txs.append({
+                        "date": vc.date,
+                        "drcr": "Cr",
+                        "particulars": "Union Bank of India C/A",
+                        "vch_type": "Payment",
+                        "vch_no": str(vc.id),
+                        "debit": round(float(vc.amount or 0.0), 2),
+                        "credit": 0.0,
+                        "sort_id": vc.id,
+                    })
+
+        raw_txs.sort(key=lambda x: (x["date"] or date.min, x["sort_id"]))
+
+        pre_debit = opening_debit
+        pre_credit = opening_credit
+        period_txs = []
+        for t in raw_txs:
+            d = t["date"]
+            if d is None or d < from_date:
+                pre_debit += t["debit"]
+                pre_credit += t["credit"]
+            elif from_date <= d <= to_date:
+                period_txs.append(t)
+
+        rows = []
+        net_opening = round(pre_debit - pre_credit, 2)
+        if abs(net_opening) > 0.005:
+            rows.append({
+                "date": from_date,
+                "drcr": "Dr" if net_opening > 0 else "Cr",
+                "particulars": "Opening Balance",
+                "vch_type": "",
+                "vch_no": "",
+                "debit": net_opening if net_opening > 0 else 0.0,
+                "credit": abs(net_opening) if net_opening < 0 else 0.0,
+            })
+        rows.extend(period_txs)
+
+        total_debit = round(sum(r["debit"] for r in rows), 2)
+        total_credit = round(sum(r["credit"] for r in rows), 2)
+        diff = round(total_debit - total_credit, 2)
+        closing_amount = abs(diff)
+        closing_side = "Dr" if diff >= 0 else "Cr"
+        balanced_total = round(max(total_debit, total_credit), 2)
+
+        party_address = ""
+        if client_obj:
+            party_address = (getattr(client_obj, "billing_address", None) or getattr(client_obj, "address", None) or "").strip()
+
+        return render_template(
+            "ledger_export.html",
+            profile=profile,
+            party_type=party_type,
+            name=display_name,
+            raw_name=name,
+            is_multi=is_multi,
+            party_address=party_address,
+            from_date=from_date,
+            to_date=to_date,
+            rows=rows,
+            total_debit=total_debit,
+            total_credit=total_credit,
+            closing_amount=closing_amount,
+            closing_side=closing_side,
+            balanced_total=balanced_total,
+            fmt_inr=format_indian_number,
+        )
+
     @app.route("/ledger/combined/<path:name>")
     def combined_party_ledger(name):
         """Combined client + vendor ledger for parties that wear both hats."""
