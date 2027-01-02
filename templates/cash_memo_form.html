@@ -54,10 +54,11 @@
       <table class="table table-sm align-middle mb-0">
         <thead class="table-light">
           <tr>
-            <th style="width: 6%;" class="text-center">S. No.</th>
-            <th style="width: 48%;">Particulars (Product)</th>
-            <th style="width: 14%;">Qty</th>
-            <th style="width: 14%;">Rate (₹)</th>
+            <th style="width: 5%;" class="text-center">S. No.</th>
+            <th style="width: 15%;">Date</th>
+            <th style="width: 36%;">Particulars (Product)</th>
+            <th style="width: 13%;">Qty</th>
+            <th style="width: 13%;">Rate (₹)</th>
             <th style="width: 14%;" class="text-end">Amount (₹)</th>
             <th style="width: 4%;"></th>
           </tr>
@@ -67,6 +68,10 @@
           {% for it in existing_items %}
           <tr>
             <td class="text-center row-num">{{ loop.index }}</td>
+            <td>
+              <input type="date" name="item_date[]" class="form-control form-control-sm" value="{{ it.item_date.strftime('%Y-%m-%d') if (it and it.item_date) else (memo.memo_date.strftime('%Y-%m-%d') if memo else today_str) }}">
+              <input type="hidden" name="item_sale_id[]" value="{{ it.sale_id if (it and it.sale_id) else '' }}">
+            </td>
             <td>
               <select name="item_particulars[]" class="form-select form-select-sm" required>
                 <option value="">Select product…</option>
@@ -118,6 +123,10 @@ function addMemoRow() {
   const tr = document.createElement('tr');
   tr.innerHTML = `
     <td class="text-center row-num"></td>
+    <td>
+      <input type="date" name="item_date[]" class="form-control form-control-sm" value="{{ today_str }}">
+      <input type="hidden" name="item_sale_id[]" value="">
+    </td>
     <td><select name="item_particulars[]" class="form-select form-select-sm" required>${MEMO_PRODUCT_OPTS}</select></td>
     <td><input type="number" step="0.001" name="item_qty[]" class="form-control form-control-sm m-qty" oninput="recalcMemo()" required></td>
     <td><input type="number" step="0.01" name="item_rate[]" class="form-control form-control-sm m-rate" oninput="recalcMemo()" required></td>

@@ -196,6 +196,18 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
         except Exception:
             db.session.rollback()
 
+        try:
+            db.session.execute(text("ALTER TABLE cash_memo_item ADD COLUMN item_date DATE;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        try:
+            db.session.execute(text("ALTER TABLE cash_memo_item ADD COLUMN sale_id INTEGER;"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
         # Sync any Sale whose stored grand_total is stale compared to its SaleItems
         try:
             fixed_sales = 0
@@ -881,6 +893,8 @@ class CashMemo(db.Model):
 class CashMemoItem(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     memo_id = db.Column(db.Integer, db.ForeignKey("cash_memo.id"), nullable=False)
+    item_date = db.Column(db.Date, nullable=True)
+    sale_id = db.Column(db.Integer, nullable=True)
     particulars = db.Column(db.String(240), nullable=False)
     quantity = db.Column(db.Float, nullable=False, default=0.0)
     rate = db.Column(db.Float, nullable=False, default=0.0)
@@ -3548,14 +3562,20 @@ def register_routes(app: Flask) -> None:
 
                 created_memo = None
                 appended_memo = None
-                existing_linked_memo = CashMemo.query.filter_by(linked_sale_id=sale.id).first() if sale.id else None
+                existing_linked_memo = None
+                if sale.id:
+                    linked_item = CashMemoItem.query.filter_by(sale_id=sale.id).first()
+                    if linked_item:
+                        existing_linked_memo = CashMemo.query.get(linked_item.memo_id)
+                    if not existing_linked_memo:
+                        existing_linked_memo = CashMemo.query.filter_by(linked_sale_id=sale.id).first()
+
                 target_memo = None
-                replace_items = False
+                replace_sale_items = False
                 if existing_linked_memo and not existing_linked_memo.is_settled:
                     target_memo = existing_linked_memo
                     target_memo.memo_date = sale.date
-                    target_memo.customer_name = sale.client_name
-                    replace_items = True
+                    replace_sale_items = True
                 elif request.form.get("create_cash_memo") == "on" and not existing_linked_memo:
                     open_memo = (
                         CashMemo.query.filter_by(customer_name=sale.client_name, is_settled=False)
@@ -3581,11 +3601,10 @@ def register_routes(app: Flask) -> None:
                         target_memo = created_memo
 
                 if target_memo:
-                    if replace_items:
-                        CashMemoItem.query.filter_by(memo_id=target_memo.id).delete()
-                        memo_grand = 0.0
-                    else:
-                        memo_grand = float(target_memo.grand_total or 0.0) if appended_memo else 0.0
+                    if replace_sale_items:
+                        deleted_n = CashMemoItem.query.filter_by(memo_id=target_memo.id, sale_id=sale.id).delete()
+                        if deleted_n == 0 and target_memo.linked_sale_id == sale.id:
+                            CashMemoItem.query.filter_by(memo_id=target_memo.id, sale_id=None).delete()
                     for sit in sale.items:
                         if sit.product:
                             part_name = sit.product.name
@@ -3596,9 +3615,10 @@ def register_routes(app: Flask) -> None:
                         q_v = float(sit.quantity_kg or 0.0)
                         r_v = float(sit.selling_rate_per_kg or 0.0)
                         amt_v = round(q_v * r_v, 2)
-                        memo_grand += amt_v
                         db.session.add(CashMemoItem(
                             memo_id=target_memo.id,
+                            item_date=sale.date,
+                            sale_id=sale.id,
                             particulars=part_name,
                             quantity=q_v,
                             rate=r_v,
@@ -3606,15 +3626,18 @@ def register_routes(app: Flask) -> None:
                         ))
                     misc_v = round(float(sale.misc_amount or 0.0), 2)
                     if misc_v > 0:
-                        memo_grand += misc_v
                         db.session.add(CashMemoItem(
                             memo_id=target_memo.id,
+                            item_date=sale.date,
+                            sale_id=sale.id,
                             particulars="Misc / Extra Charges",
                             quantity=1.0,
                             rate=misc_v,
                             amount=misc_v,
                         ))
-                    target_memo.grand_total = round(memo_grand, 2)
+                    db.session.flush()
+                    all_memo_items = CashMemoItem.query.filter_by(memo_id=target_memo.id).all()
+                    target_memo.grand_total = round(sum(float(x.amount or 0.0) for x in all_memo_items), 2)
 
                 # -----------------------------
                 commit_or_rollback()
@@ -3630,7 +3653,13 @@ def register_routes(app: Flask) -> None:
                 db.session.rollback()
                 flash(f"Error: {exc}", "danger")
 
-        linked_cash_memo = CashMemo.query.filter_by(linked_sale_id=sale.id).first() if sale else None
+        linked_cash_memo = None
+        if sale:
+            li = CashMemoItem.query.filter_by(sale_id=sale.id).first()
+            if li:
+                linked_cash_memo = CashMemo.query.get(li.memo_id)
+            if not linked_cash_memo:
+                linked_cash_memo = CashMemo.query.filter_by(linked_sale_id=sale.id).first()
         product_batches_by_id = {}
         for p in hcl_products:
             batches = [
@@ -3687,6 +3716,8 @@ def register_routes(app: Flask) -> None:
         if sale_ids_page:
             for cm in CashMemo.query.filter(CashMemo.linked_sale_id.in_(sale_ids_page)).all():
                 sale_cash_memos[cm.linked_sale_id] = cm.id
+            for cmi in CashMemoItem.query.filter(CashMemoItem.sale_id.in_(sale_ids_page)).all():
+                sale_cash_memos[cmi.sale_id] = cmi.memo_id
         return render_template(
             "sales_list.html",
             rows=sales_page,
@@ -8496,6 +8527,8 @@ def register_cli(app: Flask) -> None:
                 db.session.flush()
                 CashMemoItem.query.filter_by(memo_id=memo.id).delete()
 
+                item_dates = request.form.getlist("item_date[]")
+                item_sale_ids = request.form.getlist("item_sale_id[]")
                 parts = request.form.getlist("item_particulars[]")
                 qtys = request.form.getlist("item_qty[]")
                 rates = request.form.getlist("item_rate[]")
@@ -8505,12 +8538,21 @@ def register_cli(app: Flask) -> None:
                     p_txt = (parts[i] or "").strip()
                     if not p_txt:
                         continue
+                    d_str = (item_dates[i] if i < len(item_dates) else "").strip()
+                    try:
+                        i_date = datetime.strptime(d_str, "%Y-%m-%d").date() if d_str else memo_date
+                    except ValueError:
+                        i_date = memo_date
+                    sid_str = (item_sale_ids[i] if i < len(item_sale_ids) else "").strip()
+                    i_sale_id = int(sid_str) if sid_str.isdigit() else None
                     q_val = _to_float(qtys[i] if i < len(qtys) else 0, 0.0)
                     r_val = _to_float(rates[i] if i < len(rates) else 0, 0.0)
                     amt = round(q_val * r_val, 2)
                     grand += amt
                     db.session.add(CashMemoItem(
                         memo_id=memo.id,
+                        item_date=i_date,
+                        sale_id=i_sale_id,
                         particulars=p_txt,
                         quantity=q_val,
                         rate=r_val,
