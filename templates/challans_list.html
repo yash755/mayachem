@@ -29,9 +29,10 @@
         <tr>
           <th class="ps-3">Challan No.</th>
           <th>Date</th>
-          <th>Customer Name</th>
+          <th>M/s. (Party)</th>
+          <th>Vehicle No.</th>
           <th class="text-center">Items</th>
-          <th class="text-end">Grand Total</th>
+          <th class="text-end">Total Value</th>
           <th class="text-end pe-3">Actions</th>
         </tr>
       </thead>
@@ -43,6 +44,7 @@
           </td>
           <td class="text-nowrap text-muted">{{ c.challan_date.strftime('%d-%b-%Y') }}</td>
           <td class="fw-semibold">{{ c.customer_name }}</td>
+          <td class="text-nowrap text-muted">{{ c.vehicle_no or '—' }}</td>
           <td class="text-center">{{ c.items|length }}</td>
           <td class="text-end fw-bold text-nowrap">₹ {{ fmt_inr(c.grand_total, 2) }}</td>
           <td class="text-end pe-3 text-nowrap">
@@ -59,7 +61,7 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="6" class="text-center text-muted py-5">No challans yet. Click <strong>New Challan</strong> to create one.</td>
+          <td colspan="7" class="text-center text-muted py-5">No challans yet. Click <strong>New Challan</strong> to create one.</td>
         </tr>
         {% endfor %}
       </tbody>

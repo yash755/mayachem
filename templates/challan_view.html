@@ -3,86 +3,118 @@
 
 {% block content %}
 <style>
-  .cm-sheet {
+  .ch-sheet {
     background: #fff;
     width: 190mm;
     margin: 0 auto;
-    padding: 12mm 12mm;
+    padding: 8mm;
     font-family: Arial, Helvetica, sans-serif;
-    color: #111;
+    color: #000;
     box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
-    border: 1px solid #d9e1ec;
   }
-  .cm-banner {
-    background: #17365D;
-    color: #fff;
+  .ch-box {
+    border: 1.5px solid #000;
+    width: 100%;
+  }
+  .ch-header {
     text-align: center;
-    padding: 10px 12px 8px 12px;
+    padding: 12px 14px 10px 14px;
+    border-bottom: 1.5px solid #000;
   }
-  .cm-banner .cm-company {
-    font-size: 20px;
+  .ch-company {
+    font-size: 32px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    line-height: 1.1;
+  }
+  .ch-title {
+    font-size: 18px;
     font-weight: 800;
     letter-spacing: 1px;
-  }
-  .cm-banner .cm-subtitle {
-    font-size: 13px;
-    font-weight: 700;
-    letter-spacing: 2px;
     margin-top: 2px;
-    opacity: 0.95;
   }
-  .cm-mobile {
-    text-align: center;
-    font-size: 12px;
-    font-weight: 600;
-    color: #17365D;
-    padding: 6px 0 10px 0;
-    border-bottom: 1.5px solid #17365D;
-  }
-  .cm-meta {
-    width: 100%;
-    border-collapse: collapse;
-    margin: 12px 0;
-    font-size: 12.5px;
-  }
-  .cm-meta td {
-    padding: 5px 4px;
-    border-bottom: 1px solid #e2e8f0;
-  }
-  .cm-meta .cm-lbl {
-    font-weight: 700;
-    color: #17365D;
-    width: 16%;
-    white-space: nowrap;
-  }
-  .cm-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 12.5px;
+  .ch-addr {
+    font-size: 13px;
     margin-top: 8px;
+    line-height: 1.4;
   }
-  .cm-table thead th {
-    background: #17365D;
-    color: #fff;
-    padding: 8px 8px;
-    font-weight: 700;
-    border: 1px solid #17365D;
-  }
-  .cm-table tbody td {
-    padding: 8px 8px;
-    border: 1px solid #cbd5e1;
-    height: 32px;
-  }
-  .cm-table tbody tr:nth-child(even) td {
-    background: #F3F6FA;
-  }
-  .cm-table tfoot td {
-    background: #17365D;
-    color: #fff;
-    font-weight: 700;
-    padding: 9px 8px;
-    border: 1px solid #17365D;
+  .ch-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding: 10px 12px 16px 12px;
+    border-bottom: 1.5px solid #000;
     font-size: 13.5px;
+    gap: 16px;
+  }
+  .ch-meta-left {
+    flex: 1.4;
+  }
+  .ch-meta-right {
+    flex: 1;
+  }
+  .ch-line-row {
+    display: flex;
+    align-items: baseline;
+    margin-bottom: 8px;
+  }
+  .ch-line-row:last-child {
+    margin-bottom: 0;
+  }
+  .ch-line-lbl {
+    font-weight: 700;
+    white-space: nowrap;
+    margin-right: 6px;
+  }
+  .ch-line-val {
+    flex: 1;
+    border-bottom: 1px solid #000;
+    min-height: 18px;
+    padding: 0 4px 1px 4px;
+    font-weight: 600;
+  }
+  .ch-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+  }
+  .ch-table th {
+    border-bottom: 1.5px solid #000;
+    border-right: 1.5px solid #000;
+    padding: 8px 8px;
+    text-align: center;
+    font-weight: 700;
+    vertical-align: middle;
+  }
+  .ch-table th:last-child,
+  .ch-table td:last-child {
+    border-right: none;
+  }
+  .ch-table td {
+    border-bottom: 1.2px solid #000;
+    border-right: 1.5px solid #000;
+    padding: 7px 10px;
+    height: 34px;
+    vertical-align: middle;
+  }
+  .ch-footer {
+    display: flex;
+    width: 100%;
+    min-height: 92px;
+  }
+  .ch-footer-left,
+  .ch-footer-right {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    padding: 10px 12px 8px 12px;
+    text-align: center;
+    font-size: 13px;
+  }
+  .ch-footer-left {
+    border-right: 1.5px solid #000;
   }
 
   @media print {
@@ -90,7 +122,7 @@
     nav.navbar, .d-print-none { display: none !important; }
     body { background: #fff !important; }
     .container { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
-    .cm-sheet { box-shadow: none !important; border: none !important; width: 100% !important; padding: 0 !important; }
+    .ch-sheet { box-shadow: none !important; width: 100% !important; padding: 0 !important; }
   }
 </style>
 
@@ -113,76 +145,81 @@
 </div>
 
 <!-- Printable / PDF Sheet -->
-<div id="challanPdfRoot" class="cm-sheet">
-  <div class="cm-banner">
-    <div class="cm-company">{{ challan.company_name }}</div>
-    <div class="cm-subtitle">CHALLAN</div>
-  </div>
-  {% if challan.mobile %}
-  <div class="cm-mobile">Mobile: {{ challan.mobile }}</div>
-  {% endif %}
+<div id="challanPdfRoot" class="ch-sheet">
+  <div class="ch-box">
+    <div class="ch-header">
+      <div class="ch-company">{{ challan.company_name or 'MAYA CHEMICALS' }}</div>
+      <div class="ch-title">CHALLAN</div>
+      <div class="ch-addr">
+        B9, Isapur Industrial Area, Phase 2, Modinagar (U.P.)<br>
+        Ph.: +91 8506807392
+      </div>
+    </div>
 
-  <table class="cm-meta">
-    <tr>
-      {% if challan.challan_no %}
-      <td class="cm-lbl">Challan No.:</td>
-      <td style="width: 38%; font-weight: 700;">{{ challan.challan_no }}</td>
-      <td class="cm-lbl" style="text-align: right; padding-right: 8px;">Date:</td>
-      <td style="width: 24%; font-weight: 700;">{{ challan.challan_date.strftime('%d-%b-%Y') }}</td>
-      {% else %}
-      <td class="cm-lbl">Date:</td>
-      <td colspan="3" style="font-weight: 700;">{{ challan.challan_date.strftime('%d-%b-%Y') }}</td>
-      {% endif %}
-    </tr>
-    <tr>
-      <td class="cm-lbl">Customer Name:</td>
-      <td colspan="3" style="font-weight: 700;">{{ challan.customer_name }}</td>
-    </tr>
-  </table>
+    <div class="ch-meta">
+      <div class="ch-meta-left">
+        <div class="ch-line-row">
+          <span class="ch-line-lbl">M/s.</span>
+          <span class="ch-line-val">{{ challan.customer_name }}</span>
+        </div>
+        <div class="ch-line-row" style="margin-top: 10px;">
+          <span class="ch-line-lbl">Date</span>
+          <span class="ch-line-val">{{ challan.challan_date.strftime('%d-%m-%Y') if challan.challan_date else '' }}</span>
+        </div>
+      </div>
+      <div class="ch-meta-right">
+        <div class="ch-line-row">
+          <span class="ch-line-lbl">No.</span>
+          <span class="ch-line-val">{{ challan.challan_no or '' }}</span>
+        </div>
+        <div class="ch-line-row" style="margin-top: 10px;">
+          <span class="ch-line-lbl">Vehicle No.</span>
+          <span class="ch-line-val">{{ challan.vehicle_no or '' }}</span>
+        </div>
+      </div>
+    </div>
 
-  <table class="cm-table">
-    <thead>
-      <tr>
-        <th style="width: 10%; text-align: center;">S. No.</th>
-        <th style="width: 44%;">Particulars</th>
-        <th style="width: 14%; text-align: right;">Qty</th>
-        <th style="width: 15%; text-align: right;">Rate (₹)</th>
-        <th style="width: 17%; text-align: right;">Amount (₹)</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for it in challan.items %}
-      <tr>
-        <td style="text-align: center;">{{ loop.index }}</td>
-        <td style="font-weight: 600;">{{ it.particulars }}</td>
-        <td style="text-align: right;">{{ "%g"|format(it.quantity) }}</td>
-        <td style="text-align: right;">{{ fmt_inr(it.rate, 2) }}</td>
-        <td style="text-align: right; font-weight: 600;">{{ fmt_inr(it.amount, 2) }}</td>
-      </tr>
-      {% endfor %}
-      {% set pad_rows = 5 - (challan.items|length) %}
-      {% if pad_rows > 0 %}
-        {% for idx in range(pad_rows) %}
+    <table class="ch-table">
+      <thead>
         <tr>
-          <td style="text-align: center; color: #94a3b8;">{{ challan.items|length + idx + 1 }}</td>
-          <td></td><td></td><td></td><td></td>
+          <th style="width: 9%;">S. No.</th>
+          <th style="width: 47%;">DESCRIPTION OF GOODS</th>
+          <th style="width: 14%;">Can</th>
+          <th style="width: 30%;">Actual/Estimated<br>Value of Goods</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for it in challan.items %}
+        <tr>
+          <td style="text-align: center;">{{ loop.index }}</td>
+          <td style="font-family: Georgia, 'Times New Roman', serif;">{{ it.particulars }}</td>
+          <td style="text-align: center;">{{ "%g"|format(it.quantity) if it.quantity else '' }}</td>
+          <td style="text-align: right;">{{ '₹ ' ~ fmt_inr(it.amount, 2) if it.amount else '' }}</td>
         </tr>
         {% endfor %}
-      {% endif %}
-    </tbody>
-    <tfoot>
-      <tr>
-        <td colspan="4" style="text-align: left; letter-spacing: 0.5px;">GRAND TOTAL</td>
-        <td style="text-align: right; white-space: nowrap;">₹ {{ fmt_inr(challan.grand_total, 2) }}</td>
-      </tr>
-    </tfoot>
-  </table>
+        {% set pad_rows = 10 - (challan.items|length) %}
+        {% if pad_rows > 0 %}
+          {% for idx in range(pad_rows) %}
+          <tr>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+          </tr>
+          {% endfor %}
+        {% endif %}
+      </tbody>
+    </table>
 
-  <div style="text-align: right; margin-top: 32px; padding-right: 8px; font-size: 13px; font-weight: 700; color: #17365D;">
-    Vasu Kansal
-  </div>
-  <div style="text-align: center; margin-top: 18px; font-size: 11px; color: #64748b; font-style: italic;">
-    This is a computer-generated challan and does not require a signature.
+    <div class="ch-footer">
+      <div class="ch-footer-left">
+        <div>Receiver's Signature</div>
+      </div>
+      <div class="ch-footer-right">
+        <div style="font-size: 12px;">Signature of Person Issuing Invoice</div>
+        <div style="font-weight: 800; font-size: 14px; margin-top: 2px;">For {{ challan.company_name or 'MAYA CHEMICALS' }}</div>
+      </div>
+    </div>
   </div>
 </div>
 

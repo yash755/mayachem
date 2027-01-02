@@ -184,6 +184,12 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
         except Exception:
             db.session.rollback()
 
+        try:
+            db.session.execute(text("ALTER TABLE challan ADD COLUMN vehicle_no VARCHAR(64);"))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
         # Sync any Sale whose stored grand_total is stale compared to its SaleItems
         try:
             fixed_sales = 0
@@ -880,6 +886,7 @@ class Challan(db.Model):
     challan_no = db.Column(db.String(64), nullable=True)
     challan_date = db.Column(db.Date, nullable=False)
     customer_name = db.Column(db.String(200), nullable=False, default="")
+    vehicle_no = db.Column(db.String(64), nullable=True, default="")
     company_name = db.Column(db.String(160), nullable=False, default="MAYA CHEMICALS")
     mobile = db.Column(db.String(40), nullable=True, default="8506807392")
     grand_total = db.Column(db.Float, nullable=False, default=0.0)
@@ -8317,10 +8324,11 @@ def register_cli(app: Flask) -> None:
                 challan_no = (request.form.get("challan_no") or "").strip()
                 challan_date = _parse_date(request.form.get("challan_date") or "")
                 customer_name = (request.form.get("customer_name") or "").strip()
+                vehicle_no = (request.form.get("vehicle_no") or "").strip()
                 company_name = (request.form.get("company_name") or "MAYA CHEMICALS").strip() or "MAYA CHEMICALS"
-                mobile = (request.form.get("mobile") or "8506807392").strip()
+                mobile = (request.form.get("mobile") or "+91 8506807392").strip()
                 if not customer_name:
-                    raise ValueError("Customer Name is required.")
+                    raise ValueError("Customer Name (M/s.) is required.")
 
                 if challan_no:
                     dup = Challan.query.filter(Challan.challan_no == challan_no)
@@ -8337,6 +8345,7 @@ def register_cli(app: Flask) -> None:
                     challan.challan_date = challan_date
 
                 challan.customer_name = customer_name
+                challan.vehicle_no = vehicle_no
                 challan.company_name = company_name
                 challan.mobile = mobile
 
@@ -8345,7 +8354,7 @@ def register_cli(app: Flask) -> None:
 
                 parts = request.form.getlist("item_particulars[]")
                 qtys = request.form.getlist("item_qty[]")
-                rates = request.form.getlist("item_rate[]")
+                amounts = request.form.getlist("item_amount[]")
                 grand = 0.0
                 added = 0
                 for i in range(len(parts)):
@@ -8353,14 +8362,13 @@ def register_cli(app: Flask) -> None:
                     if not p_txt:
                         continue
                     q_val = _to_float(qtys[i] if i < len(qtys) else 0, 0.0)
-                    r_val = _to_float(rates[i] if i < len(rates) else 0, 0.0)
-                    amt = round(q_val * r_val, 2)
+                    amt = round(_to_float(amounts[i] if i < len(amounts) else 0, 0.0), 2)
                     grand += amt
                     db.session.add(ChallanItem(
                         challan_id=challan.id,
                         particulars=p_txt,
                         quantity=q_val,
-                        rate=r_val,
+                        rate=0.0,
                         amount=amt,
                     ))
                     added += 1
