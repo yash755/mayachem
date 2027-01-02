@@ -118,11 +118,12 @@
   }
 
   @media print {
-    @page { size: A4 portrait; margin: 8mm; }
-    nav.navbar, .d-print-none { display: none !important; }
-    body { background: #fff !important; }
-    .container { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
-    .ch-sheet { box-shadow: none !important; width: 100% !important; padding: 0 !important; }
+    @page { size: A4 portrait; margin: 10mm; }
+    nav.navbar, .d-print-none, .alert { display: none !important; }
+    html, body { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+    .container, .container-fluid, main { max-width: 100% !important; width: 100% !important; padding: 0 !important; margin: 0 !important; }
+    .ch-sheet { box-shadow: none !important; width: 100% !important; padding: 1mm !important; margin: 0 !important; box-sizing: border-box !important; }
+    .ch-box { box-sizing: border-box !important; width: 100% !important; }
   }
 </style>
 
