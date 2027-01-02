@@ -6998,6 +6998,7 @@ def register_cli(app: Flask) -> None:
         clients = Client.query.filter_by(is_active=True).order_by(Client.name).all()
         categories = ExpenseCategory.query.order_by(ExpenseCategory.name).all()
         employees = Employee.query.order_by(Employee.name).all()
+        pending_expenses = Expense.query.filter_by(is_given=False).order_by(Expense.date.desc(), Expense.id.desc()).all()
         today = datetime.now().strftime("%Y-%m-%d")
         date_groups_page, pagination = paginate_items(date_groups)
         return render_template(
@@ -7016,6 +7017,7 @@ def register_cli(app: Flask) -> None:
             clients=clients,
             categories=categories,
             employees=employees,
+            pending_expenses=pending_expenses,
             today=today
         )
 
@@ -7034,6 +7036,7 @@ def register_cli(app: Flask) -> None:
             amount=amount,
             notes=notes
         )
+        flash_msg = "Cash transaction added successfully."
         if transaction_type == "Received":
             new_entry.client_name = request.form.get("client_name")
         else:
@@ -7041,8 +7044,50 @@ def register_cli(app: Flask) -> None:
             new_entry.category = category
             employee_id_raw = request.form.get("employee_id")
             new_entry.employee_id = int(employee_id_raw) if employee_id_raw else None
-            
-            if request.form.get("add_to_expense") == "on":
+
+            pending_expense_id_raw = (request.form.get("pending_expense_id") or "").strip()
+            pending_exp = None
+            if pending_expense_id_raw:
+                try:
+                    pending_exp = Expense.query.get(int(pending_expense_id_raw))
+                except ValueError:
+                    pending_exp = None
+
+            if pending_exp and not pending_exp.is_given:
+                if amount <= 0 or amount > round(pending_exp.amount, 2) + 0.001:
+                    flash(f"Amount must be between ₹0.01 and pending ₹{pending_exp.amount:,.2f}.", "danger")
+                    return redirect(url_for("cash_ledger"))
+
+                new_entry.category = new_entry.category or pending_exp.category
+                if not new_entry.employee_id and pending_exp.employee_id:
+                    new_entry.employee_id = pending_exp.employee_id
+                if not new_entry.notes:
+                    new_entry.notes = pending_exp.description or pending_exp.category
+
+                remaining = round(pending_exp.amount - amount, 2)
+                if remaining <= 0.01:
+                    pending_exp.is_given = True
+                    pending_exp.mode = "Cash"
+                    new_entry.expense_id = pending_exp.id
+                    flash_msg = f"Cash Used ₹{amount:,.2f} recorded & pending expense marked as Given."
+                else:
+                    pending_exp.amount = remaining
+                    base_desc = pending_exp.description or pending_exp.category
+                    paid_exp = Expense(
+                        date=pending_exp.date or entry_date,
+                        category=pending_exp.category,
+                        employee_id=pending_exp.employee_id,
+                        loan_id=pending_exp.loan_id,
+                        description=f"{base_desc} (Partial - Cash)"[:300],
+                        amount=round(amount, 2),
+                        mode="Cash",
+                        is_given=True,
+                    )
+                    db.session.add(paid_exp)
+                    db.session.flush()
+                    new_entry.expense_id = paid_exp.id
+                    flash_msg = f"Cash Used ₹{amount:,.2f} recorded as Partial Payment. Remaining Not Given: ₹{remaining:,.2f}."
+            elif request.form.get("add_to_expense") == "on":
                 desc = f"Cash: {notes or 'Cash Usage'}"
                 e = Expense(
                     date=entry_date,
@@ -7059,7 +7104,7 @@ def register_cli(app: Flask) -> None:
 
         db.session.add(new_entry)
         db.session.commit()
-        flash("Cash transaction added successfully.", "success")
+        flash(flash_msg, "success")
         return redirect(url_for("cash_ledger"))
 
     @app.route("/cash-ledger/copy/<int:item_id>", methods=["POST"])

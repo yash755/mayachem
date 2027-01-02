@@ -63,6 +63,24 @@
       <div class="card-body">
         <form method="POST" action="{{ url_for('cash_ledger_add') }}">
           <input type="hidden" name="transaction_type" value="Used">
+          {% if pending_expenses %}
+          <div class="mb-3">
+            <label class="form-label text-dark fw-semibold"><i class="bi bi-hourglass-split text-warning me-1"></i> Pay Pending Expense (Optional)</label>
+            <select class="form-select pending-expense-select" name="pending_expense_id">
+              <option value="">-- None (New Cash Used) --</option>
+              {% for pe in pending_expenses %}
+              <option value="{{ pe.id }}"
+                      data-category="{{ pe.category }}"
+                      data-employee-id="{{ pe.employee_id or '' }}"
+                      data-amount="{{ '%.2f'|format(pe.amount) }}"
+                      data-desc="{{ pe.description or pe.category }}">
+                {{ pe.date.strftime('%d-%b') if pe.date else '' }} · {{ pe.category }}{% if pe.employee %} ({{ pe.employee.name }}){% endif %}{% if pe.description %} - {{ pe.description[:35] }}{% endif %} — ₹{{ '%.2f'|format(pe.amount) }}
+              </option>
+              {% endfor %}
+            </select>
+            <div class="form-text small text-info pending-expense-hint" style="display: none;"></div>
+          </div>
+          {% endif %}
           <div class="mb-3">
             <label class="form-label text-dark fw-semibold">Date</label>
             <input type="date" class="form-control" name="date" required value="{{ today }}">
@@ -96,7 +114,7 @@
             <label class="form-label text-dark fw-semibold">Notes (Optional)</label>
             <input type="text" class="form-control" name="notes" placeholder="e.g. factory tea, auto fare, wage">
           </div>
-          <div class="mb-3 form-check form-switch">
+          <div class="mb-3 form-check form-switch add-to-expense-group">
             <input type="checkbox" class="form-check-input" id="addToExpenseDesk" name="add_to_expense" checked>
             <label class="form-check-label fw-semibold text-dark" for="addToExpenseDesk">Also add to Expenses</label>
             <div class="form-text small text-muted">Auto-marked as Paid/Given in Expenses.</div>
@@ -134,6 +152,24 @@
         <div class="card-body p-3">
           <form method="POST" action="{{ url_for('cash_ledger_add') }}">
             <input type="hidden" name="transaction_type" value="Used">
+            {% if pending_expenses %}
+            <div class="mb-3">
+              <label class="form-label text-dark fw-semibold"><i class="bi bi-hourglass-split text-warning me-1"></i> Pay Pending Expense (Optional)</label>
+              <select class="form-select pending-expense-select" name="pending_expense_id">
+                <option value="">-- None (New Cash Used) --</option>
+                {% for pe in pending_expenses %}
+                <option value="{{ pe.id }}"
+                        data-category="{{ pe.category }}"
+                        data-employee-id="{{ pe.employee_id or '' }}"
+                        data-amount="{{ '%.2f'|format(pe.amount) }}"
+                        data-desc="{{ pe.description or pe.category }}">
+                  {{ pe.date.strftime('%d-%b') if pe.date else '' }} · {{ pe.category }}{% if pe.employee %} ({{ pe.employee.name }}){% endif %}{% if pe.description %} - {{ pe.description[:35] }}{% endif %} — ₹{{ '%.2f'|format(pe.amount) }}
+                </option>
+                {% endfor %}
+              </select>
+              <div class="form-text small text-info pending-expense-hint" style="display: none;"></div>
+            </div>
+            {% endif %}
             <div class="mb-3">
               <label class="form-label text-dark fw-semibold">Date</label>
               <input type="date" class="form-control" name="date" required value="{{ today }}">
@@ -167,7 +203,7 @@
               <label class="form-label text-dark fw-semibold">Notes (Optional)</label>
               <input type="text" class="form-control" name="notes" placeholder="e.g. factory tea, auto fare, wage">
             </div>
-            <div class="mb-3 form-check form-switch">
+            <div class="mb-3 form-check form-switch add-to-expense-group">
               <input type="checkbox" class="form-check-input" id="addToExpenseMob" name="add_to_expense" checked>
               <label class="form-check-label fw-semibold text-dark" for="addToExpenseMob">Also add to Expenses</label>
               <div class="form-text small text-muted">Auto-marked as Paid/Given in Expenses.</div>
@@ -601,6 +637,41 @@ $(document).ready(function() {
   // Handle category change event for both native select and Select2
   $(document).on('change', '.category-select', function() {
     updateEmployeeVisibility(this);
+  });
+
+  // Handle Pending (Not Yet Given) Expense selection in Cash Used forms
+  $(document).on('change', '.pending-expense-select', function() {
+    var form = $(this).closest('form');
+    var opt = $(this).find('option:selected');
+    var val = $(this).val();
+    var hint = form.find('.pending-expense-hint');
+    var addExpGroup = form.find('.add-to-expense-group');
+    var amountInput = form.find('input[name="amount"]');
+    var catSelect = form.find('.category-select');
+    var empSelect = form.find('select[name="employee_id"]');
+    var notesInput = form.find('input[name="notes"]');
+
+    if (val) {
+      var cat = opt.data('category') || '';
+      var empId = opt.data('employee-id') || '';
+      var amt = opt.data('amount') || '';
+      var desc = opt.data('desc') || '';
+
+      if (cat) {
+        catSelect.val(cat).trigger('change');
+      }
+      if (empId) {
+        empSelect.val(empId);
+      }
+      amountInput.val(amt).attr('max', amt);
+      notesInput.val(desc);
+      addExpGroup.hide().find('input[type="checkbox"]').prop('checked', false);
+      hint.text('Pending: ₹' + amt + ' — lower the amount above for a partial payment.').show();
+    } else {
+      amountInput.removeAttr('max');
+      addExpGroup.show().find('input[type="checkbox"]').prop('checked', true);
+      hint.hide().text('');
+    }
   });
 
   // Initial check on load for any category dropdowns
