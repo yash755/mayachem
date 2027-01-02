@@ -6555,6 +6555,62 @@ def register_routes(app: Flask) -> None:
         flash(f"Expense '{expense.description or expense.category}' (₹{expense.amount:,.2f}) {status_text}.", "success")
         return redirect(request.referrer or url_for('monthly_performance_report'))
 
+    @app.route("/expenses/<int:expense_id>/partial-pay", methods=["POST"])
+    def expense_partial_pay(expense_id):
+        expense = Expense.query.get_or_404(expense_id)
+        if expense.is_given:
+            flash("This expense is already marked as Given.", "warning")
+            return redirect(request.referrer or url_for("expenses_list"))
+
+        try:
+            paid_amount = round(float(request.form.get("paid_amount", "0")), 2)
+        except ValueError:
+            paid_amount = 0.0
+
+        if paid_amount <= 0 or paid_amount > round(expense.amount, 2) + 0.001:
+            flash(f"Enter a valid amount between ₹0.01 and ₹{expense.amount:,.2f}.", "danger")
+            return redirect(request.referrer or url_for("expenses_list"))
+
+        paid_date_str = (request.form.get("paid_date") or "").strip()
+        try:
+            paid_date = datetime.strptime(paid_date_str, "%Y-%m-%d").date() if paid_date_str else date.today()
+        except ValueError:
+            paid_date = date.today()
+
+        paid_mode = (request.form.get("paid_mode") or expense.mode or "Cash").strip()
+        note = (request.form.get("note") or "").strip()
+
+        remaining = round(expense.amount - paid_amount, 2)
+        if remaining <= 0.01:
+            expense.is_given = True
+            expense.mode = paid_mode
+            commit_or_rollback()
+            flash(f"Full amount ₹{expense.amount:,.2f} marked as Given.", "success")
+            return redirect(request.referrer or url_for("expenses_list"))
+
+        expense.amount = remaining
+        base_desc = expense.description or expense.category
+        partial_desc = f"{base_desc} (Partial)" + (f" - {note}" if note else "")
+
+        paid_entry = Expense(
+            date=paid_date,
+            category=expense.category,
+            employee_id=expense.employee_id,
+            loan_id=expense.loan_id,
+            description=partial_desc[:300],
+            amount=paid_amount,
+            mode=paid_mode,
+            is_given=True,
+        )
+        db.session.add(paid_entry)
+        commit_or_rollback()
+
+        flash(
+            f"Partial payment of ₹{paid_amount:,.2f} marked as Given. Remaining Not Given: ₹{remaining:,.2f}.",
+            "success",
+        )
+        return redirect(request.referrer or url_for("expenses_list"))
+
 
 # -----------------------------------------------------------------------------
 # CLI helpers
