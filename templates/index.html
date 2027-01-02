@@ -217,7 +217,7 @@
     <div class="d-flex justify-content-between mb-2">
       <span class="fw-semibold">Fixed Costs Paid: ₹{{ "%.2f"|format(target_earned) }}</span>
       {% set goal_tons = (total_monthly_target / (current_data.effective_rate or 1.0)) / 1000.0 %}
-      <span class="fw-semibold text-muted">Goal: ₹{{ "%.2f"|format(total_monthly_target) }} / {{ "%.2f"|format(goal_tons) }} ton</span>
+      <span class="fw-semibold text-muted">Goal: ₹{{ "%.2f"|format(total_monthly_target) }} / {{ "%.2f"|format(goal_tons) }} ton <small>(@ ₹{{ "%.2f"|format(current_data.effective_rate or 1.0) }}/kg)</small></span>
     </div>
     
     <div class="progress mb-3" style="height: 25px;">
