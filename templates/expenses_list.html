@@ -123,6 +123,7 @@
                                 title="Partial Pay"
                                 data-action="{{ url_for('expense_partial_pay', expense_id=e.id) }}"
                                 data-label="{{ e.description or e.category }}"
+                                data-date="{{ e.date.strftime('%Y-%m-%d') if e.date else '' }}"
                                 data-amount="{{ '%.2f'|format(e.amount) }}"
                                 data-mode="{{ e.mode or 'Cash' }}"
                                 onclick="openPartialPayModal(this)">
@@ -192,6 +193,7 @@
                     <button type="button" class="btn btn-sm btn-outline-info px-2"
                         data-action="{{ url_for('expense_partial_pay', expense_id=e.id) }}"
                         data-label="{{ e.description or e.category }}"
+                        data-date="{{ e.date.strftime('%Y-%m-%d') if e.date else '' }}"
                         data-amount="{{ '%.2f'|format(e.amount) }}"
                         data-mode="{{ e.mode or 'Cash' }}"
                         onclick="openPartialPayModal(this)">
@@ -353,7 +355,7 @@ function openPartialPayModal(btn) {
     amtInput.value = '';
     amtInput.max = btn.dataset.amount;
     amtInput.placeholder = 'Max ' + btn.dataset.amount;
-    document.getElementById('partialPayDate').value = defaultExpenseDate;
+    document.getElementById('partialPayDate').value = btn.dataset.date || defaultExpenseDate;
     document.getElementById('partialPayMode').value = btn.dataset.mode || 'Cash';
     document.getElementById('partialPayNote').value = '';
     const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('partialPayModal'));
@@ -389,7 +391,7 @@ function openPartialPayModal(btn) {
     amtInput.value = '';
     amtInput.max = btn.dataset.amount;
     amtInput.placeholder = 'Max ' + btn.dataset.amount;
-    document.getElementById('partialPayDate').value = defaultExpenseDate;
+    document.getElementById('partialPayDate').value = btn.dataset.date || defaultExpenseDate;
     document.getElementById('partialPayMode').value = btn.dataset.mode || 'Cash';
     document.getElementById('partialPayNote').value = '';
     const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('partialPayModal'));

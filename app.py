@@ -6573,9 +6573,9 @@ def register_routes(app: Flask) -> None:
 
         paid_date_str = (request.form.get("paid_date") or "").strip()
         try:
-            paid_date = datetime.strptime(paid_date_str, "%Y-%m-%d").date() if paid_date_str else date.today()
+            paid_date = datetime.strptime(paid_date_str, "%Y-%m-%d").date() if paid_date_str else (expense.date or date.today())
         except ValueError:
-            paid_date = date.today()
+            paid_date = expense.date or date.today()
 
         paid_mode = (request.form.get("paid_mode") or expense.mode or "Cash").strip()
         note = (request.form.get("note") or "").strip()
