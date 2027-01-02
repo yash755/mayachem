@@ -185,7 +185,7 @@
           <th style="width: 9%;">S. No.</th>
           <th style="width: 47%;">DESCRIPTION OF GOODS</th>
           <th style="width: 14%;">Can</th>
-          <th style="width: 30%;">Actual/Estimated<br>Value of Goods</th>
+          <th style="width: 30%;">Quantity</th>
         </tr>
       </thead>
       <tbody>
@@ -194,7 +194,7 @@
           <td style="text-align: center;">{{ loop.index }}</td>
           <td style="font-family: Georgia, 'Times New Roman', serif;">{{ it.particulars }}</td>
           <td style="text-align: center;">{{ "%g"|format(it.quantity) if it.quantity else '' }}</td>
-          <td style="text-align: right;">{{ '₹ ' ~ fmt_inr(it.amount, 2) if it.amount else '' }}</td>
+          <td style="text-align: center;">{{ "%g"|format(it.amount) ~ ' kg' if it.amount else '' }}</td>
         </tr>
         {% endfor %}
         {% set pad_rows = 10 - (challan.items|length) %}
