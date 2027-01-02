@@ -128,7 +128,21 @@
               <a href="{{ url_for('sales_form', sale_id=inv.linked_sale_id) }}" class="btn btn-sm btn-outline-success ms-1" title="View linked Sale">
                 <i class="bi bi-check2-circle me-1"></i>Sale #{{ inv.linked_sale_id }}
               </a>
+              <form method="post" action="{{ url_for('invoice_link_sale', inv_id=inv.id) }}" class="d-inline" onsubmit="return confirm('Unlink Sale #{{ inv.linked_sale_id }} from invoice {{ inv.invoice_no }}? (Sale will NOT be deleted)');">
+                <input type="hidden" name="sale_id" value="">
+                <button type="submit" class="btn btn-sm btn-outline-secondary ms-1" title="Unlink Sale">
+                  <i class="bi bi-scissors"></i>
+                </button>
+              </form>
               {% else %}
+              <button type="button" class="btn btn-sm btn-outline-info ms-1" title="Map to Existing Sale"
+                data-inv-id="{{ inv.id }}"
+                data-inv-no="{{ inv.invoice_no }}"
+                data-buyer="{{ inv.buyer_name }}"
+                data-amount="{{ '%.2f'|format(inv.grand_total or 0) }}"
+                onclick="openLinkSaleModal(this)">
+                <i class="bi bi-link-45deg"></i>
+              </button>
               <form method="post" action="{{ url_for('invoice_copy_to_sale', inv_id=inv.id) }}" class="d-inline" onsubmit="return confirm('Copy invoice {{ inv.invoice_no }} to Sales (White Bill) and deduct stock?');">
                 <button type="submit" class="btn btn-sm btn-outline-success ms-1" title="Copy to Sales">
                   <i class="bi bi-cart-plus"></i>
@@ -273,12 +287,65 @@
   </div>
 </div>
 
+<!-- Map to Existing Sale Modal -->
+<div class="modal fade" id="linkSaleModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <form method="post" id="linkSaleForm">
+        <div class="modal-header bg-info text-dark border-0">
+          <h5 class="modal-title fw-bold"><i class="bi bi-link-45deg me-2"></i>Map Invoice <span id="linkInvNo"></span> to Sale</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body p-4">
+          <div class="alert alert-light border py-2 mb-3 small">
+            <div>Party: <strong id="linkInvBuyer"></strong></div>
+            <div>Invoice Total: <strong id="linkInvAmount"></strong></div>
+          </div>
+          <label class="form-label fw-semibold small">Select Existing Sale *</label>
+          <select name="sale_id" id="linkSaleSelect" class="form-select" required>
+            <option value="">Choose a Sale…</option>
+            {% for s in unlinked_sales %}
+            <option value="{{ s.id }}" data-client="{{ (s.client_name or '')|lower }}">
+              #{{ s.id }} · {{ s.date.strftime('%d-%b-%y') if s.date else '' }} · {{ s.client_name }} — ₹{{ '%.2f'|format(s.total_amount()) }}
+            </option>
+            {% endfor %}
+          </select>
+          <div class="form-text small text-muted mt-1">Matching party sales are sorted to the top.</div>
+        </div>
+        <div class="modal-footer border-0 bg-light">
+          <button type="button" class="btn btn-light px-3" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-info fw-bold px-4">Map to Sale</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
 <script>
 function openCancelModal(btn) {
   document.getElementById('cancelInvNo').textContent = btn.dataset.invNo;
   document.getElementById('cancelReasonInput').value = '';
   document.getElementById('cancelInvoiceForm').action = `/invoices/${btn.dataset.invId}/cancel`;
   bootstrap.Modal.getOrCreateInstance(document.getElementById('cancelInvoiceModal')).show();
+}
+
+function openLinkSaleModal(btn) {
+  document.getElementById('linkInvNo').textContent = btn.dataset.invNo;
+  document.getElementById('linkInvBuyer').textContent = btn.dataset.buyer;
+  document.getElementById('linkInvAmount').textContent = '₹ ' + btn.dataset.amount;
+  document.getElementById('linkSaleForm').action = `/invoices/${btn.dataset.invId}/link-sale`;
+
+  const sel = document.getElementById('linkSaleSelect');
+  const buyerLower = (btn.dataset.buyer || '').trim().toLowerCase();
+  const opts = Array.from(sel.options).slice(1);
+  opts.sort((a, b) => {
+    const am = buyerLower && a.dataset.client === buyerLower ? 0 : 1;
+    const bm = buyerLower && b.dataset.client === buyerLower ? 0 : 1;
+    return am - bm;
+  });
+  opts.forEach(o => sel.appendChild(o));
+  sel.value = '';
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('linkSaleModal')).show();
 }
 </script>
 {% endif %}

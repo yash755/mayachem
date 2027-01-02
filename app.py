@@ -2922,12 +2922,14 @@ def register_routes(app: Flask) -> None:
         client_obj = Client.query.filter_by(name=names[0]).first()
         profile = _get_invoice_profile()
 
-        # Pre-map linked TaxInvoice numbers by sale_id
+        # Pre-map linked TaxInvoice numbers by sale_id (only part after '/')
         inv_no_by_sale = {}
         try:
             for ti in TaxInvoice.query.filter(TaxInvoice.linked_sale_id.isnot(None)).all():
-                if not ti.is_cancelled:
-                    inv_no_by_sale[ti.linked_sale_id] = ti.invoice_no
+                if not ti.is_cancelled and ti.invoice_no:
+                    raw_no = ti.invoice_no.strip()
+                    short_no = raw_no.rsplit("/", 1)[-1].strip() if "/" in raw_no else raw_no
+                    inv_no_by_sale[ti.linked_sale_id] = short_no
         except Exception:
             pass
 
@@ -2969,7 +2971,7 @@ def register_routes(app: Flask) -> None:
                         "drcr": "Cr",
                         "particulars": part_lbl,
                         "vch_type": "Sales",
-                        "vch_no": inv_no_by_sale.get(s.id, str(s.id)),
+                        "vch_no": inv_no_by_sale.get(s.id, ""),
                         "debit": amt,
                         "credit": 0.0,
                         "sort_id": s.id,
@@ -7687,6 +7689,17 @@ def register_cli(app: Flask) -> None:
             if r[0]
         }, key=str.lower)
 
+        unlinked_sales = []
+        if is_admin:
+            all_linked_sale_ids = {
+                s_id for (s_id,) in db.session.query(TaxInvoice.linked_sale_id)
+                .filter(TaxInvoice.linked_sale_id.isnot(None)).all()
+            }
+            q_sales = Sale.query.order_by(Sale.date.desc(), Sale.id.desc())
+            if all_linked_sale_ids:
+                q_sales = q_sales.filter(~Sale.id.in_(all_linked_sale_ids))
+            unlinked_sales = q_sales.limit(300).all()
+
         return render_template(
             "invoices_list.html",
             invoices=invoices_page,
@@ -7705,10 +7718,41 @@ def register_cli(app: Flask) -> None:
             total_amount=total_amount,
             fmt_inr=format_indian_number,
             is_admin=is_admin,
+            unlinked_sales=unlinked_sales,
             profile=_get_invoice_profile(),
             admin_pw_set=bool(_get_app_setting("auth_admin_password", "")),
             ca_pw_set=bool(_get_app_setting("auth_ca_password", "")),
         )
+
+    @app.route("/invoices/<int:inv_id>/link-sale", methods=["POST"])
+    def invoice_link_sale(inv_id):
+        if session.get("user_role") == "ca":
+            flash("Read-only access.", "warning")
+            return redirect(url_for("invoices_list"))
+
+        inv = TaxInvoice.query.get_or_404(inv_id)
+        sale_id_raw = (request.form.get("sale_id") or "").strip()
+        if not sale_id_raw:
+            inv.linked_sale_id = None
+            db.session.commit()
+            flash(f"Unlinked Sale from invoice {inv.invoice_no}.", "info")
+            return redirect(request.referrer or url_for("invoices_list"))
+
+        try:
+            sale_id = int(sale_id_raw)
+        except ValueError:
+            flash("Invalid Sale selected.", "danger")
+            return redirect(request.referrer or url_for("invoices_list"))
+
+        sale = Sale.query.get(sale_id)
+        if not sale:
+            flash(f"Sale #{sale_id} not found.", "danger")
+            return redirect(request.referrer or url_for("invoices_list"))
+
+        inv.linked_sale_id = sale.id
+        db.session.commit()
+        flash(f"Mapped invoice {inv.invoice_no} to Sale #{sale.id} ({sale.client_name}).", "success")
+        return redirect(request.referrer or url_for("invoices_list"))
 
     @app.route("/invoices/new", methods=["GET", "POST"])
     @app.route("/invoices/<int:inv_id>/edit", methods=["GET", "POST"])
