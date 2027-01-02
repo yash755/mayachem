@@ -294,6 +294,32 @@
   </div>
 </div>
 
+<!-- Shareable Lead Card Modal -->
+<div class="modal fade" id="shareLeadModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header bg-success text-white border-0">
+        <h5 class="modal-title fw-bold"><i class="bi bi-whatsapp me-2"></i>Share Lead Card</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body p-4">
+        <div id="share-lead-card-body" class="card border shadow-sm rounded-3 p-3 bg-light"></div>
+      </div>
+      <div class="modal-footer border-0 pt-0 p-4 d-flex justify-content-between">
+        <button type="button" class="btn btn-outline-primary" id="share-copy-btn" onclick="copyShareLeadText()">
+          <i class="bi bi-clipboard me-1"></i>Copy Text
+        </button>
+        <div class="d-flex gap-2">
+          <button type="button" class="btn btn-light" data-bs-dismiss="modal">Close</button>
+          <a href="#" id="share-wa-btn" target="_blank" rel="noopener" class="btn btn-success fw-bold px-4">
+            <i class="bi bi-whatsapp me-1"></i>Share on WhatsApp
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
   const DEAL_CHOICES = {{ deal_choices | tojson | safe }};
 </script>

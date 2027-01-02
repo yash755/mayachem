@@ -239,6 +239,7 @@ document.addEventListener("DOMContentLoaded", function () {
             <div class="d-flex align-items-center gap-1">
               ${l.google_maps_link ? `<a href="${escapeHtml(l.google_maps_link)}" target="_blank" class="btn btn-sm btn-outline-danger py-0 px-2" title="Open in Google Maps"><i class="bi bi-geo-alt-fill"></i></a>` : ""}
               ${l.indiamart_link ? `<a href="${escapeHtml(l.indiamart_link)}" target="_blank" class="btn btn-sm btn-outline-info py-0 px-2" title="IndiaMART"><i class="bi bi-box-arrow-up-right"></i></a>` : ""}
+              <button type="button" class="btn btn-sm btn-outline-success py-0 px-2" onclick="openShareLead(${l.id})" title="Share on WhatsApp"><i class="bi bi-whatsapp"></i></button>
               <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="openEditLead(${l.id})" title="Edit"><i class="bi bi-pencil"></i></button>
               <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="deleteLead(${l.id})" title="Delete"><i class="bi bi-trash"></i></button>
             </div>
@@ -270,6 +271,7 @@ document.addEventListener("DOMContentLoaded", function () {
           ${l.comments ? `<div class="${(l.deal_status || "").toLowerCase().includes("reject") ? "lead-comments rejected mt-1" : ""}">${(l.deal_status || "").toLowerCase().includes("reject") ? '<i class="bi bi-exclamation-circle me-1"></i>' : ""}${escapeHtml(l.comments)}</div>` : ""}
         </td>
         <td class="text-end pe-3 text-nowrap">
+          <button type="button" class="btn btn-sm btn-outline-success me-1" onclick="openShareLead(${l.id})" title="Share on WhatsApp"><i class="bi bi-whatsapp"></i></button>
           <button type="button" class="btn btn-sm btn-outline-secondary me-1" onclick="openEditLead(${l.id})" title="Edit"><i class="bi bi-pencil"></i></button>
           <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteLead(${l.id})" title="Delete"><i class="bi bi-trash"></i></button>
         </td>
@@ -489,6 +491,59 @@ document.addEventListener("DOMContentLoaded", function () {
   });
 
   // Delete Lead
+  let currentShareText = "";
+
+  window.openShareLead = function (id) {
+    const l = allLeads.find(x => x.id === id);
+    if (!l) return;
+
+    const lines = [];
+    lines.push(`*${l.name}*`);
+    if (l.deal_status) lines.push(`Status: ${l.deal_status}`);
+    if (l.location_name) lines.push(`Location: ${l.location_name}`);
+    if (l.address) lines.push(`Address: ${l.address}`);
+    if (l.comments) lines.push(`Notes: ${l.comments}`);
+    if (l.google_maps_link) lines.push(`Maps: ${l.google_maps_link}`);
+    if (l.indiamart_link) lines.push(`IndiaMART: ${l.indiamart_link}`);
+    currentShareText = lines.join("\n");
+
+    const cardEl = document.getElementById("share-lead-card-body");
+    cardEl.innerHTML = `
+      <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+        <h5 class="fw-bold mb-0 text-dark">${escapeHtml(l.name)}</h5>
+        ${l.deal_status ? `<span class="badge bg-primary">${escapeHtml(l.deal_status)}</span>` : ""}
+      </div>
+      ${l.location_name ? `<div class="small mb-1"><i class="bi bi-pin-map-fill text-primary me-2"></i><strong>Location:</strong> ${escapeHtml(l.location_name)}</div>` : ""}
+      ${l.address ? `<div class="small mb-1"><i class="bi bi-house-fill text-secondary me-2"></i><strong>Address:</strong> ${escapeHtml(l.address)}</div>` : ""}
+      ${l.comments ? `<div class="small mb-2"><i class="bi bi-chat-left-text text-muted me-2"></i><strong>Notes:</strong> ${escapeHtml(l.comments)}</div>` : ""}
+      <div class="d-flex flex-wrap gap-2 mt-2 pt-2 border-top">
+        ${l.google_maps_link ? `<a href="${escapeHtml(l.google_maps_link)}" target="_blank" class="btn btn-sm btn-outline-danger"><i class="bi bi-geo-alt-fill me-1"></i>Google Maps</a>` : ""}
+        ${l.indiamart_link ? `<a href="${escapeHtml(l.indiamart_link)}" target="_blank" class="btn btn-sm btn-outline-info"><i class="bi bi-box-arrow-up-right me-1"></i>IndiaMART</a>` : ""}
+      </div>
+    `;
+
+    const waBtn = document.getElementById("share-wa-btn");
+    waBtn.href = "https://wa.me/?text=" + encodeURIComponent(currentShareText);
+
+    const copyBtn = document.getElementById("share-copy-btn");
+    copyBtn.innerHTML = '<i class="bi bi-clipboard me-1"></i>Copy Text';
+
+    bootstrap.Modal.getOrCreateInstance(document.getElementById("shareLeadModal")).show();
+  };
+
+  window.copyShareLeadText = async function () {
+    const copyBtn = document.getElementById("share-copy-btn");
+    try {
+      await navigator.clipboard.writeText(currentShareText);
+      copyBtn.innerHTML = '<i class="bi bi-check2 me-1"></i>Copied!';
+      setTimeout(() => {
+        copyBtn.innerHTML = '<i class="bi bi-clipboard me-1"></i>Copy Text';
+      }, 2000);
+    } catch (e) {
+      alert(currentShareText);
+    }
+  };
+
   window.deleteLead = async function (id) {
     if (!confirm("Delete this lead?")) return;
     const resp = await fetch(`/api/leads/${id}`, { method: "DELETE", credentials: "same-origin" });
