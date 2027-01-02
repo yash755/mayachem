@@ -2894,9 +2894,15 @@ def register_routes(app: Flask) -> None:
     def party_ledger_export(party_type, name):
         party_type = (party_type or "client").lower()
         today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
-        fy_start_year = today_ist.year if today_ist.month >= 4 else today_ist.year - 1
-        default_from = date(fy_start_year, 4, 1)
-        default_to = date(fy_start_year + 1, 3, 31)
+        default_to = today_ist
+        m_back = today_ist.month - 3
+        y_back = today_ist.year
+        if m_back <= 0:
+            m_back += 12
+            y_back -= 1
+        import calendar
+        max_d = calendar.monthrange(y_back, m_back)[1]
+        default_from = date(y_back, m_back, min(today_ist.day, max_d))
 
         from_str = (request.args.get("from_date") or "").strip()
         to_str = (request.args.get("to_date") or "").strip()
@@ -2942,7 +2948,19 @@ def register_routes(app: Flask) -> None:
                     amt = round(float(s.total_amount() or 0.0), 2)
                     gsts = sorted({round(float(it.gst_percent or 0.0), 2) for it in s.items if float(it.gst_percent or 0.0) > 0})
                     if len(gsts) == 1:
-                        g_str = f"{int(gsts[0])}" if gsts[0] == int(gsts[0]) else f"{gsts[0]}"
+                        g_val = gsts[0]
+                    elif not gsts:
+                        g_val = round(float(s.gst_percent or 0.0), 2)
+                        if g_val <= 0:
+                            tot_gst = float(s.cgst_amount or 0.0) + float(s.sgst_amount or 0.0) + float(s.igst_amount or 0.0)
+                            sub_v = float(s.subtotal or 0.0)
+                            if tot_gst > 0 and sub_v > 0:
+                                g_val = round((tot_gst / sub_v) * 100.0)
+                    else:
+                        g_val = 0.0
+
+                    if g_val > 0:
+                        g_str = f"{int(g_val)}" if g_val == int(g_val) else f"{g_val}"
                         part_lbl = f"SALE {g_str}%"
                     else:
                         part_lbl = "SALE"
