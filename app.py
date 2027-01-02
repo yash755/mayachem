@@ -184,6 +184,30 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
         except Exception:
             db.session.rollback()
 
+        # Sync any Sale whose stored grand_total is stale compared to its SaleItems
+        try:
+            fixed_sales = 0
+            for s in Sale.query.all():
+                if not s.items:
+                    continue
+                exp_sub = round(sum(float(it.selling_rate_per_kg or 0.0) * float(it.quantity_kg or 0.0) for it in s.items), 2)
+                exp_gst = round(sum((float(it.selling_rate_per_kg or 0.0) * float(it.quantity_kg or 0.0)) * (float(it.gst_percent or 0.0) / 100.0) for it in s.items), 2)
+                existing_gst = round(float(s.cgst_amount or 0.0) + float(s.sgst_amount or 0.0) + float(s.igst_amount or 0.0), 2)
+                if exp_gst == 0.0 and existing_gst > 0.0 and abs(float(s.subtotal or 0.0) - exp_sub) <= 0.01:
+                    continue
+                exp_grand = round(exp_sub + exp_gst, 2)
+                if abs(float(s.grand_total or 0.0) - exp_grand) > 0.01 or abs(float(s.subtotal or 0.0) - exp_sub) > 0.01:
+                    s.subtotal = exp_sub
+                    s.cgst_amount = round(exp_gst / 2.0, 2)
+                    s.sgst_amount = round(exp_gst / 2.0, 2)
+                    s.igst_amount = 0.0
+                    s.grand_total = exp_grand
+                    fixed_sales += 1
+            if fixed_sales:
+                db.session.commit()
+        except Exception:
+            db.session.rollback()
+
         try:
             db.session.execute(text("ALTER TABLE tax_invoice ADD COLUMN linked_sale_id INTEGER;"))
             db.session.commit()
@@ -3281,6 +3305,7 @@ def register_routes(app: Flask) -> None:
                 # =====================================================
 
                 db.session.flush()
+                db.session.expire(sale, ["items"])
 
                 misc_amount = _to_float(request.form.get("misc_amount"), 0.0)
                 subtotal = sale.total_sp()
